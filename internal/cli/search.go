@@ -16,20 +16,31 @@ const defaultSearchPageSize = 50
 
 var searchCmd = &cobra.Command{
 	Use:   "search [query]",
-	Short: "Search books or articles",
-	Long:  "Search books by default. Use --type article for keywords, a DOI, or a DOI link. Without a query, open the search form.",
+	Short: "Search books, articles or website collections",
+	Long:  "Search books by default. Use --type article for a DOI or --type both for separate catalog results. Use title:, author:, publisher: or -word in the query, or pass structured fields. Without a query, open the search form.",
+	Example: `  zlib search --type both --title "blue sky" --exclude pdf
+  zlib search --author "A Writer" --publisher "Example Press" --strict
+  zlib search --scope website --type both --title "atlas" --exclude draft --strict
+  zlib search --fulltext --phrase "blue sky"
+  zlib search --scope categories art
+  zlib search --category 1 painting`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		jsonOut, _ := cmd.Flags().GetBool("json")
 
-		if len(args) == 0 {
+		opts, err := searchOptsFromFlags(cmd)
+		if err != nil {
+			return err
+		}
+		var fields zlib.SearchFields
+		fields.Title, _ = cmd.Flags().GetString("title")
+		fields.Author, _ = cmd.Flags().GetString("author")
+		fields.Publisher, _ = cmd.Flags().GetString("publisher")
+		fields.Exclude, _ = cmd.Flags().GetStringArray("exclude")
+		if len(args) == 0 && fields.Query("") == "" && (opts == nil || opts.Scope != zlib.ScopeCategories) {
 			if jsonOut {
 				return fmt.Errorf("--json requires a search query (interactive mode has no JSON output)")
 			}
 			fullTitle, _ := cmd.Flags().GetBool("full-title")
-			opts, err := searchOptsFromFlags(cmd)
-			if err != nil {
-				return err
-			}
 			// Check the session before the filter form opens, so a signed-out
 			// user is not asked to fill it in first.
 			c, err := loadClient()
@@ -51,19 +62,17 @@ var searchCmd = &cobra.Command{
 
 			model := newDownloadModel(selected.selectedID, dir, c)
 			model.autoKindle = selected.kindleShortcut
-			model.noEmbed = selected.articles()
+			model.noEmbed = selected.selectedArticle()
 			return runDownload(model, deliver, cmd)
 		}
 
-		query := strings.Join(args, " ")
-		page, _ := cmd.Flags().GetInt("page")
-		count, _ := cmd.Flags().GetInt("count")
-		fullTitle, _ := cmd.Flags().GetBool("full-title")
-		opts, err := searchOptsFromFlags(cmd)
+		query, err := searchQuery(strings.Join(args, " "), fields, opts)
 		if err != nil {
 			return err
 		}
-
+		page, _ := cmd.Flags().GetInt("page")
+		count, _ := cmd.Flags().GetInt("count")
+		fullTitle, _ := cmd.Flags().GetBool("full-title")
 		c, err := loadClient()
 		if err != nil {
 			return err
@@ -78,8 +87,25 @@ var searchCmd = &cobra.Command{
 			return printJSON(result)
 		}
 
+		if result.Omitted > 0 {
+			lipgloss.Fprintf(os.Stdout, "%d more results on this website page. Use --count 50 to show up to 50.\n", result.Omitted)
+		}
+		if len(result.Entries) > 0 {
+			printSearchEntries(result)
+			return nil
+		}
+		if label := catalogSummary(result.Catalogs); label != "" {
+			lipgloss.Fprintln(os.Stdout, label)
+		}
+		if result.Filtered > 0 {
+			lipgloss.Fprintf(os.Stdout, "%d results hidden by strict metadata checks on page %d of %d\n", result.Filtered, result.Page, result.TotalPages)
+		}
 		if len(result.Books) == 0 {
-			lipgloss.Fprintf(os.Stdout, "%s No results found for %q\n", colorRed(symbolError), query)
+			if result.Filtered != 0 || result.Page > 1 || result.TotalPages > 1 || len(result.Catalogs) != 0 {
+				lipgloss.Fprintf(os.Stdout, "%s No matches on this page for %q\n", pageLabel(result.Page, result.TotalPages), query)
+			} else {
+				lipgloss.Fprintf(os.Stdout, "%s No results found for %q\n", colorRed(symbolError), query)
+			}
 			return nil
 		}
 
@@ -89,16 +115,24 @@ var searchCmd = &cobra.Command{
 			result.Page, result.TotalPages,
 		)
 
+		readOnly := false
 		rows := make([][]string, 0, len(result.Books))
 		for i, b := range result.Books {
 			id := bookCommandID(b)
 			if id == "" {
 				id = "-"
+				readOnly = true
 			}
 			authors := strings.Join(b.Authors, ", ")
 			title := b.Name
 			if !fullTitle {
 				title = runewidth.Truncate(title, 40, "")
+			}
+			if len(result.Catalogs) > 0 {
+				title = "[" + string(b.ContentType) + "] " + title
+			}
+			if b.Match == "partial" || b.Match == "possible_partial" || b.Match == "unverified" {
+				title += "\n" + strings.ReplaceAll(b.Match, "_", " ")
 			}
 			if b.DOI != "" {
 				title += "\nDOI: " + bookCell(b.DOI)
@@ -153,6 +187,9 @@ var searchCmd = &cobra.Command{
 			})
 
 		lipgloss.Fprintln(os.Stdout, t)
+		if readOnly {
+			lipgloss.Fprintln(os.Stdout, "Rows without an ID are read-only. Search the catalog by title, ISBN or DOI to find an edition.")
+		}
 		return nil
 	},
 }
@@ -206,6 +243,20 @@ func historyCommandID(item zlib.DownloadHistoryItem) string {
 	return id
 }
 
+func printSearchEntries(result zlib.SearchResult) {
+	lipgloss.Fprintln(os.Stdout, pageLabel(result.Page, result.TotalPages))
+	for i, e := range result.Entries {
+		id := fmt.Sprint(i + 1)
+		if e.Category != "" {
+			id = "--category " + e.Category
+		}
+		lipgloss.Fprintf(os.Stdout, "%s  %s\n", id, joinStatus(bookCell(e.Name), bookCell(e.Author), bookCell(e.ISBN), bookCell(e.Count)))
+		if e.Description != "" {
+			lipgloss.Fprintf(os.Stdout, "  %s\n", bookCell(e.Description))
+		}
+	}
+}
+
 func searchOptsFromFlags(cmd *cobra.Command) (*zlib.SearchOptions, error) {
 	rawType, err := cmd.Flags().GetString("type")
 	if err != nil {
@@ -213,12 +264,23 @@ func searchOptsFromFlags(cmd *cobra.Command) (*zlib.SearchOptions, error) {
 	}
 	catalog := zlib.ContentType(rawType)
 	if catalog == "" {
-		return nil, fmt.Errorf("search type cannot be empty: use book or article")
+		return nil, fmt.Errorf("search type cannot be empty: use book, article or both")
+	}
+	scope, _ := cmd.Flags().GetString("scope")
+	category, _ := cmd.Flags().GetString("category")
+	fulltext, _ := cmd.Flags().GetBool("fulltext")
+	phrase, _ := cmd.Flags().GetBool("phrase")
+	strict, _ := cmd.Flags().GetBool("strict")
+	if fulltext {
+		if scope != "" && scope != string(zlib.ScopeFullText) {
+			return nil, fmt.Errorf("--fulltext conflicts with --scope %s", scope)
+		}
+		scope = string(zlib.ScopeFullText)
 	}
 	exts, _ := cmd.Flags().GetStringArray("ext")
 	formats, _ := cmd.Flags().GetStringArray("format")
 	exts = append(exts, formats...)
-	if catalog == zlib.ContentBook && !cmd.Flags().Changed("ext") && !cmd.Flags().Changed("format") {
+	if catalog == zlib.ContentBook && (scope == "" || scope == "catalog") && category == "" && !phrase && !cmd.Flags().Changed("ext") && !cmd.Flags().Changed("format") {
 		defaults, err := defaultSearchOptions()
 		if err != nil {
 			return nil, err
@@ -236,6 +298,10 @@ func searchOptsFromFlags(cmd *cobra.Command) (*zlib.SearchOptions, error) {
 	orderRaw, _ := cmd.Flags().GetString("order")
 	return searchOptions(searchFilterValues{
 		ContentType: catalog,
+		Scope:       zlib.SearchScope(scope),
+		Category:    category,
+		Phrase:      phrase,
+		Strict:      strict,
 		Extensions:  exts,
 		Languages:   langs,
 		FromYear:    from,
@@ -246,9 +312,22 @@ func searchOptsFromFlags(cmd *cobra.Command) (*zlib.SearchOptions, error) {
 }
 
 func init() {
-	searchCmd.Flags().String("type", "book", "Search catalog: book or article")
+	addSearchFlags(searchCmd)
+}
+
+func addSearchFlags(searchCmd *cobra.Command) {
+	searchCmd.Flags().String("type", "book", "Search catalog: book, article or both")
+	searchCmd.Flags().String("scope", "", "Search scope: "+searchScopeHelp)
+	searchCmd.Flags().String("category", "", "Search inside a category by numeric ID (see --scope categories)")
+	searchCmd.Flags().Bool("fulltext", false, "Search book contents on the website")
+	searchCmd.Flags().Bool("phrase", false, "Search book contents for a phrase of at least two words")
+	searchCmd.Flags().Bool("strict", false, "Keep only hits verified against the visible metadata on this page")
+	searchCmd.Flags().String("title", "", "Match terms in the title")
+	searchCmd.Flags().String("author", "", "Match terms in the author field")
+	searchCmd.Flags().String("publisher", "", "Match terms in the publisher field")
+	searchCmd.Flags().StringArray("exclude", nil, "Exclude each word or format (repeatable)")
 	searchCmd.Flags().IntP("page", "p", 1, "Page number")
-	searchCmd.Flags().IntP("count", "n", defaultSearchPageSize, "Results per page")
+	searchCmd.Flags().IntP("count", "n", defaultSearchPageSize, "Results per catalog page (website pages are capped locally)")
 	addDestDirFlag(searchCmd)
 	addDeliveryFlags(searchCmd)
 	searchCmd.Flags().StringArray("ext", nil, "Filter by file extension, e.g. epub or pdf (repeatable)")
@@ -259,5 +338,5 @@ func init() {
 	searchCmd.Flags().Bool("exact", false, "Match the query exactly")
 	searchCmd.Flags().String("order", "", "Sort: popular, bestmatch, date, titleA, title, year, filesize, filesizeA")
 	searchCmd.Flags().Bool("full-title", false, "Show full titles in the results table")
-	searchCmd.Flags().Bool("json", false, "Print results as JSON (requires a query)")
+	searchCmd.Flags().Bool("json", false, "Print results as JSON (non-interactive)")
 }

@@ -69,8 +69,16 @@ guard. Do not browse untrusted pages with such a browser while the server runs.
 | `/favorites` | Saved books, paged |
 | `/history` | Download history, paged |
 
-Search uses your default search formats (`ZLIB_SEARCH_EXTENSIONS`, see
-[Configuration](configuration.md)). Each book links to its file at
+Plain searches use your default formats (`ZLIB_SEARCH_EXTENSIONS`, see
+[Configuration](configuration.md)). Explicit search options replace the saved
+defaults. Use `type=article` or `type=both` for papers, and `title`, `author`,
+`publisher`, repeated `exclude` and `strict=true` for metadata constraints.
+`scope=website` uses the web form for metadata searches.
+`scope=fulltext` accepts `phrase=true`. `category=1` selects a category ID.
+Filters and catalog selection survive page links. Read-only collections and
+account scopes are excluded from the acquisition feed.
+
+Each book with a reference links to its file at
 `/download/<id>/<hash>.<ext>`; the server fetches it from Z-Library when the
 reader asks and streams it through, without saving a copy. A `HEAD` request to
 that link answers locally and never contacts Z-Library.

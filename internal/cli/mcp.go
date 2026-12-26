@@ -180,9 +180,17 @@ type mcpEmptyInput struct{}
 
 type mcpSearchBooksInput struct {
 	ContentType zlib.ContentType `json:"type,omitempty" jsonschema:"Catalog to search. Defaults to book even for a DOI."`
-	Query       string           `json:"query" jsonschema:"Keywords, a book ISBN or, with type=article, a DOI or DOI link."`
+	Query       string           `json:"query,omitempty" jsonschema:"Keywords, ISBN, DOI, or raw title:, author:, publisher: and -word terms. May be omitted for field-only queries or categories."`
+	Title       string           `json:"title,omitempty" jsonschema:"Match title terms."`
+	Author      string           `json:"author,omitempty" jsonschema:"Match author terms."`
+	Publisher   string           `json:"publisher,omitempty" jsonschema:"Match publisher terms."`
+	Exclude     []string         `json:"exclude,omitempty" jsonschema:"Words or formats to exclude."`
+	Scope       zlib.SearchScope `json:"scope,omitempty" jsonschema:"Search catalog metadata via the mobile API (catalog) or the web form (website), book contents or a website collection. Uploads and alerts filter the selected account page locally."`
+	Category    string           `json:"category,omitempty" jsonschema:"Category ID returned by scope=categories. Selects category search."`
+	Phrase      bool             `json:"phrase,omitempty" jsonschema:"Search book contents for a phrase of at least two words."`
+	Strict      bool             `json:"strict,omitempty" jsonschema:"Keep only matches verified against metadata on the returned page."`
 	Page        int              `json:"page,omitempty" jsonschema:"Page number starting at 1 (default 1)."`
-	Count       int              `json:"count,omitempty" jsonschema:"Results per page, 1 to 50 (default 10)."`
+	Count       int              `json:"count,omitempty" jsonschema:"Results per catalog per page, 1 to 50. Defaults to 10 for catalog and 50 on website pages."`
 	Extensions  []string         `json:"extensions,omitempty" jsonschema:"Filter by file format, e.g. epub, pdf, mobi, azw3, fb2, txt."`
 	Languages   []string         `json:"languages,omitempty" jsonschema:"Filter by language name, e.g. english, chinese."`
 	FromYear    int              `json:"from_year,omitempty" jsonschema:"Earliest publication year (4-digit year, 1000-9999)."`
@@ -283,7 +291,7 @@ func newMCPServer(opts mcpServerOptions) *mcp.Server {
 	addMCPTool(server, &mcp.Tool{
 		Name:        "search_books",
 		Title:       "Search Books and Articles",
-		Description: "Search books by default. Set type to article for keywords, a DOI or a DOI link. Both catalogs accept format, language, year, exact match and sort filters. Use the full id:hash for details and downloads.",
+		Description: "Search books by default, articles by keyword or DOI, or both in separate groups. Scope fulltext searches book contents. Website records in entries and books without an id are read-only. Use only a full id:hash for details and downloads.",
 		Annotations: readOnlyAnnotations("Search Books and Articles"),
 	}, handleMCPSearchBooks)
 
@@ -506,8 +514,12 @@ func constrainMCPInput(schema *jsonschema.Schema) {
 	for name, prop := range schema.Properties {
 		switch name {
 		case "type":
-			prop.Enum = []any{string(zlib.ContentBook), string(zlib.ContentArticle)}
+			prop.Enum = []any{string(zlib.ContentBook), string(zlib.ContentArticle), string(zlib.ContentBoth)}
 			prop.Default = []byte(`"book"`)
+		case "scope":
+			for _, name := range searchScopeNames {
+				prop.Enum = append(prop.Enum, name)
+			}
 		case "query", "id", "file_path":
 			prop.MinLength = jsonschema.Ptr(1)
 		case "page":
@@ -516,7 +528,7 @@ func constrainMCPInput(schema *jsonschema.Schema) {
 		case "count":
 			prop.Minimum = jsonschema.Ptr(1.0)
 			prop.Maximum = jsonschema.Ptr(50.0)
-			prop.Default = []byte("10")
+			// The handler selects 10 catalog hits or up to 50 website rows.
 		case "from_year", "to_year":
 			prop.AnyOf = []*jsonschema.Schema{
 				{Const: jsonschema.Ptr(any(0))},
@@ -572,11 +584,11 @@ func normalizeSchema(s *jsonschema.Schema) {
 }
 
 func handleMCPSearchBooks(ctx context.Context, _ *mcp.CallToolRequest, in mcpSearchBooksInput) (*mcp.CallToolResult, mcpBookPage, error) {
-	query := strings.TrimSpace(in.Query)
-	if query == "" {
-		return nil, mcpBookPage{}, errors.New("query must not be empty")
-	}
 	opts, err := searchOptsFromMCPInput(in)
+	if err != nil {
+		return nil, mcpBookPage{}, err
+	}
+	query, err := searchQuery(in.Query, zlib.SearchFields{Title: in.Title, Author: in.Author, Publisher: in.Publisher, Exclude: in.Exclude}, opts)
 	if err != nil {
 		return nil, mcpBookPage{}, err
 	}
@@ -587,6 +599,9 @@ func handleMCPSearchBooks(ctx context.Context, _ *mcp.CallToolRequest, in mcpSea
 	count := in.Count
 	if count <= 0 {
 		count = defaultMCPSearchCount
+		if opts != nil && opts.Scope != "" {
+			count = defaultSearchPageSize
+		}
 	}
 
 	c, err := loadMCPClient(ctx)
@@ -603,6 +618,10 @@ func handleMCPSearchBooks(ctx context.Context, _ *mcp.CallToolRequest, in mcpSea
 func searchOptsFromMCPInput(in mcpSearchBooksInput) (*zlib.SearchOptions, error) {
 	return searchOptions(searchFilterValues{
 		ContentType: in.ContentType,
+		Scope:       in.Scope,
+		Category:    in.Category,
+		Phrase:      in.Phrase,
+		Strict:      in.Strict,
 		Extensions:  in.Extensions,
 		Languages:   in.Languages,
 		FromYear:    in.FromYear,

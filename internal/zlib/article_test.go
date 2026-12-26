@@ -17,6 +17,8 @@ func TestArticleQueryOnlyInExplicitCatalog(t *testing.T) {
 		{link, "", link},
 		{"10.1234/a", ContentBook, "10.1234/a"},
 		{link, ContentArticle, "10.1234/a/b+c"},
+		{"-draft " + link + " title:sky", ContentArticle, "-draft 10.1234/a/b+c title:sky"},
+		{"title:" + link, ContentArticle, "title:" + link},
 		{"https://dx.doi.org/10.1234/example", ContentArticle, "10.1234/example"},
 		{"https://doi.org.example/10.1234/example", ContentArticle, "https://doi.org.example/10.1234/example"},
 		{"10.1234/a%2Fb", ContentArticle, "10.1234/a%2Fb"},

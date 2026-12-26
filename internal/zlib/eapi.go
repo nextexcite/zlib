@@ -127,30 +127,38 @@ func (c *Client) searchEAPIContext(ctx context.Context, query string, page, coun
 		default:
 			return SearchResult{}, fmt.Errorf("zlibrary: unknown content type %q", opts.ContentType)
 		}
-		if opts.Exact {
-			values.Set("e", "1")
-		}
-		if opts.FromYear > 0 {
-			values.Set("yearFrom", strconv.Itoa(opts.FromYear))
-		}
-		if opts.ToYear > 0 {
-			values.Set("yearTo", strconv.Itoa(opts.ToYear))
-		}
-		for _, language := range opts.Languages {
-			values.Add("languages[]", strings.ToLower(string(language)))
-		}
-		for _, extension := range opts.Extensions {
-			values.Add("extensions[]", strings.ToLower(extension.String()))
-		}
-		if opts.Order != "" {
-			values.Set("order", opts.Order.String())
-		}
+		setSearchFilters(values, *opts)
 	}
 
 	body, err := c.searchRequest(ctx, values)
 	if err != nil {
 		return SearchResult{}, err
 	}
+	return c.decodeSearch(body, page, opts)
+}
+
+func setSearchFilters(values url.Values, opts SearchOptions) {
+	if opts.Exact {
+		values.Set("e", "1")
+	}
+	if opts.FromYear > 0 {
+		values.Set("yearFrom", strconv.Itoa(opts.FromYear))
+	}
+	if opts.ToYear > 0 {
+		values.Set("yearTo", strconv.Itoa(opts.ToYear))
+	}
+	for _, language := range opts.Languages {
+		values.Add("languages[]", strings.ToLower(string(language)))
+	}
+	for _, extension := range opts.Extensions {
+		values.Add("extensions[]", strings.ToLower(extension.String()))
+	}
+	if opts.Order != "" {
+		values.Set("order", opts.Order.String())
+	}
+}
+
+func (c *Client) decodeSearch(body []byte, page int, opts *SearchOptions) (SearchResult, error) {
 	var result struct {
 		Success    int            `json:"success"`
 		Error      string         `json:"error"`

@@ -2,6 +2,9 @@ import { QueryClient, useQuery } from "@tanstack/react-query";
 import { create } from "zustand";
 
 export type Book = {
+  content_type?: "book" | "article";
+  doi?: string;
+  match?: "metadata" | "unverified" | "possible_partial" | "full" | "partial";
   id: string;
   name: string;
   authors?: string[];
@@ -23,7 +26,25 @@ export type Book = {
   date?: string;
 };
 
+export type SearchEntry = {
+  name: string;
+  author?: string;
+  description?: string;
+  count?: string;
+  isbn?: string;
+  category?: string;
+};
+
 export type Feed = {
+  catalogs?: {
+    type: "book" | "article";
+    count: number;
+    total_pages: number;
+    unavailable?: boolean;
+  }[];
+  entries?: SearchEntry[];
+  filtered?: number;
+  omitted?: number;
   partial?: boolean;
   books: Book[];
   total_pages: number;
@@ -84,6 +105,7 @@ export type Options = {
 };
 
 export type Settings = {
+  searchLanguages?: string[];
   proxyEnv: boolean;
   proxySource: "environment" | "custom" | "system";
   kindleEnv?: { ready: boolean; security: string } | null;
@@ -242,6 +264,14 @@ export function msg(code: string) {
     unauthorized: ["Sign in again.", "请重新登录。"],
     csrf: ["Refresh this page and try again.", "请刷新页面重试。"],
     invalid_input: ["Check your input and try again.", "请检查输入后重试。"],
+    website_login: [
+      "The mirror requires website access for this search. Check your account or mirror.",
+      "此搜索需要镜像站的网页登录权限，请检查账号或镜像。",
+    ],
+    website_results: [
+      "The website returned an unfamiliar results page. Check the selected mirror.",
+      "无法识别网站返回的搜索结果，请检查当前镜像。",
+    ],
     invalid_settings: [
       "Check the domain, folder and delivery settings.",
       "请检查域名、目录及发送配置。",

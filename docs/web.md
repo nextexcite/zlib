@@ -296,13 +296,25 @@ the transfer fails, or the reader rejects a file after download.
 
 ### Search and shortcuts
 
-On **Search**, open **Filters** to select several formats or languages, set
+On **Search**, choose **Search in** for books, articles, both catalogs or
+a [website scope](usage.md#website-searches). Select **Use website search**
+to send your metadata query through the website form. Both catalogs have separate
+headings and share the page controls. Article results show the DOI when
+available. With **Browse categories**, submit an optional name filter and
+select a category to search within it. For full text, select words or a phrase.
+Account scopes filter one page at a time. Only mobile API queries are added to
+recent searches. Use **Find by title** or **Find by DOI** on a read-only
+website result to look it up in the API catalog.
+
+Open **Filters** to enter title, author, publisher and exclusions or to keep
+only hits verified against the page's metadata. You can search with fields
+alone. Select several formats or languages, set
 publication years, match an exact phrase or change the page size. Choose a
 sort order. While the panel is open, edit several options and choose
 **Apply filters** or **Search** to submit them together. With the panel
 closed, a format or sort change immediately searches the text in the field.
 The URL carries the query and applied filters. Use the browser's Back
-button to restore the previous results. **Save as default** applies these choices to new searches on
+button to restore the previous results. **Save as default** applies format, language, year, exact, order and page size to new book searches on
 Discover, in Commands and in the embedded OPDS catalog. Selecting a format
 in Commands overrides only that filter.
 

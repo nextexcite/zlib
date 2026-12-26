@@ -36,6 +36,10 @@ the non-interactive forms below.
 | --- | --- | --- |
 | Find books | `zlib search "query" --json --count 10` | Object with `books`, `page`, `total_pages` |
 | Find articles | `zlib search --type article "10.1234/example" --json --count 10` | Same search object, with articles in `books` |
+| Search both catalogs | `zlib search --type both "query" --json --count 10` | `catalogs` describes groups in `books` |
+| Search fields | `zlib search --title "atlas" --author "Writer" --exclude draft --strict --json` | Matches checked against visible metadata |
+| Use the website metadata form | `zlib search --scope website --type both --title "atlas" --json` | Check `omitted` before advancing the website page |
+| Search book contents | `zlib search --fulltext "query" --json` | Website results, subject to website access |
 | Filter formats | `zlib search "query" --ext epub --ext pdf --json --count 10` | Same search object |
 | Browse saved books | `zlib favorites --json --page 1` | Object with `books`, `page`, `total_pages` |
 | Recommendations | `zlib recommended --json` | Array of books |
@@ -50,6 +54,14 @@ or `dx.doi.org`. With MCP, call `search_books` with `type` set to `article`.
 Both default to books even for a DOI. If the installed CLI lacks `--type`,
 report that article search requires v0.0.19 or later. A book search cannot
 establish that a paper is unavailable.
+
+Use `--publisher` and repeatable `--exclude` for additional constraints.
+Check `filtered` and `total_pages` on a strict search. A group marked
+`unavailable` needs a separate retry. Use `--phrase` for two or more words
+in book contents. Use `--scope categories` to find IDs for `--category`.
+Booklists, requests, my-requests, categories and alerts return read-only
+`entries`. The uploads and alerts scopes only filter one account page.
+Skip website hits without a complete `id:hash` when invoking book tools.
 
 Keep the catalog and explicit filters when paging or retrying. Do not carry
 book format preferences into article searches. Show `doi` separately from

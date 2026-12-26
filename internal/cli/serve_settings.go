@@ -128,6 +128,7 @@ func (a *webApp) settings(w http.ResponseWriter, r *http.Request) {
 		"signedIn": len(s.Cookies) > 0, "weRead": wr.Valid(),
 		"domain": firstNonEmpty(p.Domain, s.Domain), "domains": zlib.KnownDomains(), "root": a.root,
 		"deliveryFormats": deliveryFormats,
+		"searchLanguages": searchLanguages,
 		"configured": map[string]bool{
 			"Proxy": p.Proxy != "", "WeReadProxy": p.WeReadProxy != "",
 			"SMTP": p.SMTP != "", "Reader": p.Reader.Hash != "",
@@ -391,6 +392,10 @@ func (a *webApp) logout(w http.ResponseWriter, r *http.Request) {
 
 func webError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, zlib.ErrWebsiteLogin):
+		server.Fail(w, 409, "website_login")
+	case errors.Is(err, zlib.ErrParseFailed):
+		server.Fail(w, 502, "website_results")
 	case errors.Is(err, service.ErrUnsupportedFormat):
 		server.Fail(w, 400, "unsupported_format")
 	case errors.Is(err, errNotLoggedIn), errors.Is(err, zlib.ErrNotLoggedIn), errors.Is(err, zlib.ErrSessionExpired):

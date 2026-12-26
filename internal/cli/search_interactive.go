@@ -27,16 +27,19 @@ const (
 const searchReducedMotion = false
 
 type searchSelectModel struct {
-	searchCtx       context.Context
-	cancelSearch    context.CancelFunc
-	client          *zlib.Client
-	query           string
-	feedTitle       string
-	showBookCard    bool
-	feed            func() ([]zlib.Book, error)
-	feedPage        func(int) (zlib.SearchResult, error)
-	opts            *zlib.SearchOptions
-	otherFormats    []zlib.Extension
+	searchCtx    context.Context
+	cancelSearch context.CancelFunc
+	client       *zlib.Client
+	query        string
+	feedTitle    string
+	showBookCard bool
+	feed         func() ([]zlib.Book, error)
+	feedPage     func(int) (zlib.SearchResult, error)
+	opts         *zlib.SearchOptions
+	searchFormatMemory
+	entries         []zlib.SearchEntry
+	catalogs        []zlib.CatalogPage
+	filtered        int
 	books           []zlib.Book
 	details         bookDetailState
 	detailOpen      bool
@@ -86,6 +89,9 @@ func (m searchSelectModel) withBookDetails(c *zlib.Client) searchSelectModel {
 
 // messages
 type searchResultMsg struct {
+	entries    []zlib.SearchEntry
+	catalogs   []zlib.CatalogPage
+	filtered   int
 	books      []zlib.Book
 	page       int
 	totalPages int
@@ -163,6 +169,7 @@ func (m searchSelectModel) fetchPage(page int) tea.Cmd {
 			return listLoadError{err, page}
 		}
 		return searchResultMsg{
+			entries: result.Entries, catalogs: result.Catalogs, filtered: result.Filtered,
 			books:      result.Books,
 			page:       result.Page,
 			totalPages: result.TotalPages,
@@ -193,7 +200,7 @@ func (m searchSelectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.query = m.filter.query
 		m.opts = m.filter.searchOptions()
-		m.otherFormats = m.filter.otherFormats
+		m.searchFormatMemory = m.filter.searchFormatMemory
 		m.page, m.loadingPage = 1, 1
 		m.totalPages, m.cursor, m.listOffset = 0, 0, 0
 		m.err = nil
@@ -218,6 +225,13 @@ func (m searchSelectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case searchResultMsg:
 		m.err = nil
 		m.books = msg.books
+		m.entries, m.catalogs, m.filtered = msg.entries, msg.catalogs, msg.filtered
+		// Reuse the list viewport for read-only records without creating
+		// download references or queuing detail requests for them.
+		for _, entry := range msg.entries {
+			m.books = append(m.books, zlib.Book{Name: entry.Name, Authors: []string{entry.Author}, ISBN: entry.ISBN,
+				Description: entry.Description, Categories: entry.Category, Pages: entry.Count})
+		}
 		m.page = msg.page
 		m.totalPages = msg.totalPages
 		m.cursor = 0
@@ -281,7 +295,7 @@ func (m searchSelectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			default:
 				return m, nil
 			}
-		} else if msg.String() == "i" && m.state == searchStateResults && len(m.books) > 0 {
+		} else if msg.String() == "i" && m.state == searchStateResults && len(m.books) > 0 && len(m.entries) == 0 {
 			m.detailOpen = true
 			return m, m.queueSelectedDetail()
 		}
@@ -341,6 +355,22 @@ func (m searchSelectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			case "enter":
 				if len(m.books) > 0 && m.cursor < len(m.books) {
 					id := bookCommandID(m.books[m.cursor])
+					if id == "" && m.opts != nil && m.opts.Scope != "" {
+						if len(m.entries) > 0 {
+							e := m.entries[m.cursor]
+							if e.Category == "" {
+								return m, nil
+							}
+							return m.openSearchForm(newSearchFilterForm("", &zlib.SearchOptions{Scope: zlib.ScopeCategory, Category: e.Category}))
+						}
+						m.detailOpen = false
+						book := m.books[m.cursor]
+						term := "title:" + book.Name
+						if book.ContentType == zlib.ContentArticle && book.DOI != "" {
+							term = book.DOI
+						}
+						return m.openSearchForm(newSearchFilterForm(term, &zlib.SearchOptions{ContentType: book.ContentType}))
+					}
 					if id != "" {
 						m.confirmDownload = true
 						m.downloadFocused = false
@@ -351,13 +381,7 @@ func (m searchSelectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				if m.feed != nil || m.feedPage != nil {
 					return m, nil
 				}
-				m.state = searchStateFilter
-				m.filter = m.refineForm()
-				if m.width > 0 && m.height > 0 {
-					next, _ := m.filter.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})
-					m.filter = next.(searchFilterForm)
-				}
-				return m, m.filter.Init()
+				return m.openSearchForm(m.refineForm())
 			case "q", "esc", "ctrl+c":
 				m.err = nil
 				m.quitting = true
@@ -387,15 +411,27 @@ func (m searchSelectModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func (m searchSelectModel) openSearchForm(form searchFilterForm) (tea.Model, tea.Cmd) {
+	m.state = searchStateFilter
+	m.filter = form
+	if m.width > 0 && m.height > 0 {
+		next, _ := m.filter.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})
+		m.filter = next.(searchFilterForm)
+	}
+	return m, m.filter.Init()
+}
+
 func (m searchSelectModel) refineForm() searchFilterForm {
 	form := newSearchFilterForm(m.query, m.opts)
 	form.otherFormats = slices.Clone(m.otherFormats)
+	form.bothFormats = slices.Clone(m.bothFormats)
+	form.websiteFormats = slices.Clone(m.websiteFormats)
 	return form
 }
 
 func (m searchFilterForm) results(c *zlib.Client, fullTitle bool) searchSelectModel {
 	list := newSearchSelectModel(m.query, c, m.searchOptions(), fullTitle)
-	list.otherFormats = m.otherFormats
+	list.searchFormatMemory = m.searchFormatMemory
 	return list
 }
 
@@ -403,7 +439,17 @@ func (m searchSelectModel) articles() bool {
 	return m.opts != nil && m.opts.ContentType == zlib.ContentArticle
 }
 
+func (m searchSelectModel) selectedArticle() bool {
+	return m.articles() || m.cursor >= 0 && m.cursor < len(m.books) && m.books[m.cursor].ContentType == zlib.ContentArticle
+}
+
 func (m searchSelectModel) searchTitle() string {
+	if scope := scopeLabel(m.opts); scope != "" {
+		return joinStatus(scope, bookCell(m.query))
+	}
+	if m.opts != nil && m.opts.ContentType == zlib.ContentBoth {
+		return "Books + articles: " + bookCell(m.query)
+	}
 	if m.articles() {
 		return "Articles: " + bookCell(m.query)
 	}
@@ -414,6 +460,9 @@ func (m searchSelectModel) emptySearch(filtered bool) (string, string) {
 	message, hint := "No books found for this search.", "Try another title, author, or ISBN"
 	if m.articles() {
 		message, hint = "No articles found for this search.", "Try another title, author, or DOI"
+	}
+	if m.opts != nil && (m.opts.Scope != "" || m.opts.ContentType == zlib.ContentBoth || m.opts.Strict) {
+		message, hint = "No matches on this page.", "Try other terms or another page"
 	}
 	if filtered {
 		hint += ", or loosen the filters"
@@ -472,7 +521,7 @@ func (m searchSelectModel) listView() tea.View {
 			}
 			return screenView(m.width, m.height, list.feedTitle, "", strings.Join(body, "\n"), "", uiKey("esc", "back"))
 		}
-		status := pageLabel(m.page, m.totalPages)
+		status := joinStatus(pageLabel(m.page, m.totalPages), catalogSummary(m.catalogs), m.searchNotice())
 		if m.state == searchStateResults && len(m.books) == 0 {
 			searchKey := "/"
 			exitLabel := "quit"
@@ -487,11 +536,18 @@ func (m searchSelectModel) listView() tea.View {
 				body = append(body, wrapIndented("Filters: "+strings.Join(chips, " · "), m.width, "  ", muted)...)
 			}
 			body = append(body, "")
+			if m.page > 1 || m.totalPages > 1 {
+				hint += " Use the left and right arrows to change page."
+			}
 			body = append(body, wrapIndented(hint, m.width, "  ", muted)...)
 			return screenView(m.width, m.height, list.feedTitle, status, strings.Join(body, "\n"), "",
 				uiKey(searchKey, "search"), uiKey("q", exitLabel))
 		}
+		if len(m.entries) > 0 {
+			return m.entriesView(status)
+		}
 		status = withFilterSummary(joinStatus(status, m.positionLabel()), chips, m.width)
+		status = ansi.Truncate(status, max(m.width, 1), "…")
 		return fullScreenView(m.width, m.height, list.feedViewWith("Author", "No books found.", status, "/ search · ←/→ page · "))
 	}
 	if m.feed != nil {
@@ -505,9 +561,11 @@ func (m searchSelectModel) listView() tea.View {
 // loads c first, so a signed-out user never fills in the form for nothing.
 func interactiveSearch(c *zlib.Client, opts *zlib.SearchOptions, fullTitle bool) (searchSelectModel, error) {
 	initial := newSearchFilterForm("", opts)
-	if initial.articles {
+	if initial.catalog != "" || initial.scope != "" {
 		if defaults, err := defaultSearchOptions(); err == nil && defaults != nil {
-			initial.otherFormats = defaults.Extensions
+			initial.swapFormats(initial.catalog, initial.scope)
+			initial.extensions = defaults.Extensions
+			initial.swapFormats(initial.catalog, initial.scope)
 		}
 	}
 	form, err := runSearchFilterForm(initial)

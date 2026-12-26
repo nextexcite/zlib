@@ -330,19 +330,28 @@ func (s *opdsServer) search(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad host", http.StatusBadRequest)
 		return
 	}
-	query := strings.TrimSpace(r.URL.Query().Get("q"))
-	if query == "" {
-		http.Error(w, "q must not be empty", http.StatusBadRequest)
+	q := r.URL.Query()
+	query, opts, count, err := searchFromURL(q, cmp.Or(s.cfg.pageSize, opdsPageSize))
+	if err != nil || opts != nil && (opts.Scope.Records() || opts.Scope == zlib.ScopeUploads) {
+		http.Error(w, "invalid book search", http.StatusBadRequest)
 		return
 	}
-	defaults := s.cfg.searchDefaults
-	if defaults == nil {
-		defaults = defaultSearchOptions
+	params := url.Values{"q": {strings.TrimSpace(q.Get("q"))}}
+	for _, key := range searchURLKeys {
+		if q.Has(key) {
+			params[key] = q[key]
+		}
 	}
-	opts, err := defaults()
-	if err != nil {
-		s.fail(w, http.StatusBadGateway, err)
-		return
+	if len(params) == 1 {
+		defaults := s.cfg.searchDefaults
+		if defaults == nil {
+			defaults = defaultSearchOptions
+		}
+		opts, err = defaults()
+		if err != nil {
+			s.fail(w, http.StatusBadGateway, err)
+			return
+		}
 	}
 	c, err := s.client()
 	if err != nil {
@@ -350,13 +359,14 @@ func (s *opdsServer) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	page := pageParam(r)
-	result, err := c.SearchContext(r.Context(), query, page, cmp.Or(s.cfg.pageSize, opdsPageSize), opts)
+	result, err := c.SearchContext(r.Context(), query, page, count, opts)
 	if err != nil {
 		s.fail(w, http.StatusBadGateway, err)
 		return
 	}
 	now := time.Now()
-	feed := l.acquisitionFeed("urn:zlib:opds:search:"+url.QueryEscape(query), "Search: "+query, "/search", url.Values{"q": {query}}, page, result.TotalPages, l.bookEntries(result.Books, now), now)
+	title := joinStatus("Search: "+query, catalogSummary(result.Catalogs))
+	feed := l.acquisitionFeed("urn:zlib:opds:search:"+url.QueryEscape(query), title, "/search", params, page, result.TotalPages, l.bookEntries(result.Books, now), now)
 	s.writeXML(w, opdsAcquisitionType, feed)
 }
 

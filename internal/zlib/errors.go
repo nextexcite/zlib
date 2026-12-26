@@ -21,6 +21,8 @@ var (
 	// ErrSMTPSend wraps every failure to deliver a Send-to-Kindle email after
 	// the message was built, so the CLI can show the SMTP cause verbatim.
 	ErrSMTPSend = errors.New("zlibrary: smtp send failed")
+	// ErrWebsiteLogin does not invalidate the mobile API session.
+	ErrWebsiteLogin = errors.New("zlibrary: this search requires website access on the selected mirror")
 	// ErrBotProtection is returned when an upstream anti-bot page is served
 	// instead of the requested Z-Library response.
 	ErrBotProtection = errors.New("zlibrary: blocked by anti-bot protection")

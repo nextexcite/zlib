@@ -3,6 +3,8 @@ import type { Settings } from "../api";
 // A shared or explicitly reset search must not inherit the viewer's defaults.
 export function searchParams(raw: string, defaults: Settings["options"]) {
   const params = new URLSearchParams(raw);
+  const exclusions = params.getAll("exclude");
+  if (exclusions.length > 1) params.set("exclude", exclusions.join(" "));
   const filters = {
     format: defaults.Format,
     language: defaults.Language,
@@ -14,6 +16,10 @@ export function searchParams(raw: string, defaults: Settings["options"]) {
   };
   if (
     !params.has("custom") &&
+    !params.has("scope") &&
+    !params.has("category") &&
+    !params.has("phrase") &&
+    (!params.has("type") || params.get("type") === "book") &&
     !Object.keys(filters).some((k) => params.has(k))
   ) {
     for (const [key, value] of Object.entries(filters)) {
@@ -35,6 +41,7 @@ export const SEARCH_FORMATS = [
   "rtf",
   "txt",
   "lit",
+  "cbz",
 ] as const;
 
 export const QUICK_FORMATS = [
@@ -137,7 +144,7 @@ export function languageLabel(
     ([id]) => id === code.trim().toLowerCase(),
   );
   if (found) return t(found[1], found[2]);
-  return code ? code[0].toUpperCase() + code.slice(1) : "";
+  return code ? code[0].toUpperCase() + code.slice(1).replaceAll("_", " ") : "";
 }
 
 export function sortLabel(

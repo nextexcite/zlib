@@ -3,6 +3,7 @@ package zlib
 type Extension string
 
 const (
+	ExtCBZ  Extension = "CBZ"
 	ExtTXT  Extension = "TXT"
 	ExtPDF  Extension = "PDF"
 	ExtFB2  Extension = "FB2"

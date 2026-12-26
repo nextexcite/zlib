@@ -18,6 +18,21 @@ export function displayBook(book: Book, untitled: string) {
   };
 }
 
+export function MatchNotice({ match }: { match: Book["match"] }) {
+  const t = useT();
+  const label =
+    match === "possible_partial"
+      ? t("Possible partial match", "可能部分匹配")
+      : match === "partial"
+        ? t("Partial match", "部分匹配")
+        : match === "unverified"
+          ? t("Unverified", "无法核实")
+          : "";
+  return label ? (
+    <small className="text-[var(--accent-text)]">{label}</small>
+  ) : null;
+}
+
 export function BookCard({
   book,
   view,
@@ -82,6 +97,12 @@ export function BookCard({
             {display.name}
           </strong>
           <span title={authors}>{authors}</span>
+          {book.content_type === "article" && (
+            <small className="wrap-anywhere">
+              {[t("Article", "论文"), book.doi].filter(Boolean).join(" · ")}
+            </small>
+          )}
+          <MatchNotice match={book.match} />
           {list ? (
             (meta || book.language || book.date) && (
               <div className="list-row-meta">

@@ -213,7 +213,25 @@ Article results use the same `books` array. Search, `get_book` and
 Pass the full `id` to `get_book` or `download_book`. Article downloads
 preserve the original file. Keep `type` and filters on subsequent pages.
 
-MCP search accepts `count` from 1 to 50 (default 10) and pages starting at 1.
+For a [combined or field search](usage.md#advanced-search), use
+`{"type":"both","title":"blue sky","author":"Writer","exclude":["draft","pdf"],"strict":true}`.
+The optional `publisher` field follows the same rules. Raw search syntax is
+also accepted in `query`. Look at `catalogs` for the count, pagination and
+availability of each group. Check `filtered` when a strict search returns
+an empty page.
+
+For [website searches](usage.md#website-searches), pass
+`{"scope":"website","type":"both","title":"atlas"}` to use the web form,
+`{"scope":"fulltext","query":"blue sky","phrase":true}` or
+`{"scope":"categories"}` followed by `{"category":"1","query":"painting"}`.
+The scopes `booklists`, `requests`, `my-requests` and `alerts` return
+read-only `entries`. Both `alerts` and `uploads` filter one account page
+locally. Only a book with an `id:hash` can be passed to another book tool.
+
+MCP search accepts `count` from 1 to 50 per catalog and pages starting at 1.
+The default is 10 for catalog searches and 50 for website scopes.
+If `omitted` is positive, request up to 50 results on the same website page
+before advancing.
 Year filters accept 1000 through 9999, or 0 to leave a bound unset. Invalid
 arguments are tool errors that name the argument and its allowed values.
 History metadata failures return an error instead of an incomplete filtered
@@ -243,7 +261,7 @@ existing book.
 
 | Tool | Mode | Description |
 | --- | --- | --- |
-| `search_books` | Read | Search books or articles with format, language, year, and order filters |
+| `search_books` | Read | Search one or both catalogs, book contents, categories and website collections |
 | `get_book` | Read | Fetch book or article metadata and description by `id:hash` |
 | `get_recommended_books` | Read | Personalized recommendations for the signed-in account |
 | `get_most_popular_books` | Read | Most popular books on Z-Library |

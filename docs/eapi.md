@@ -55,8 +55,24 @@ article queries and omit the field for books. The server rejects an empty value.
 Both catalogs return `books`. Article search and detail responses use
 `identifier` for the DOI. Article links are reduced to the DOI before searching.
 
-Full-text search on the website has no confirmed EAPI equivalent;
-`FullTextSearch` returns an explicit unsupported error.
+A combined catalog search sends both requests and never sends
+`content_type=both`. The `message` field carries the query, including
+`title:`, `author:`, `publisher:` and negative terms. Local metadata checks
+are separate from the server's `e=1` option.
+
+With `--scope website`, the client submits the metadata query via
+`GET /s/` with `q` and `content_type=book` or `content_type=article`.
+It verifies the active catalog tab before accepting result cards. An
+article card can carry its DOI in the `isbn` attribute.
+
+Full text has no confirmed mobile EAPI equivalent. `FullTextSearch` uses
+the website's `GET /fulltext/` form with `q` and `type=words` or
+`type=phrase`. Category searches resolve the category's own form before
+submitting the query. [Website scopes](usage.md#website-searches) use the
+configured origin's cookie jar and reject cross-origin redirects. They
+never forward mobile headers or follow links from result cards. Only
+matching numeric IDs and hashes from canonical book paths become references.
+Website failures leave the EAPI session intact.
 
 EAPI search and history results keep the numeric ID and the hash. On the command
 line a reference is written `id:hash`:

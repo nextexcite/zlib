@@ -20,9 +20,12 @@ type ContentType string
 const (
 	ContentBook    ContentType = "book"
 	ContentArticle ContentType = "article"
+	// ContentBoth is a client-side request, never an EAPI content_type.
+	ContentBoth ContentType = "both"
 )
 
 type Book struct {
+	Match       string      `json:"match,omitempty"`
 	ContentType ContentType `json:"content_type,omitempty"`
 	DOI         string      `json:"doi,omitempty"`
 
@@ -50,9 +53,32 @@ type Book struct {
 }
 
 type SearchResult struct {
-	Books      []Book `json:"books"`
-	Page       int    `json:"page"`
-	TotalPages int    `json:"total_pages"`
+	Books      []Book        `json:"books"`
+	Page       int           `json:"page"`
+	TotalPages int           `json:"total_pages"`
+	Catalogs   []CatalogPage `json:"catalogs,omitempty"`
+	Entries    []SearchEntry `json:"entries,omitempty"`
+	Filtered   int           `json:"filtered,omitempty"`
+	Omitted    int           `json:"omitted,omitempty"`
+}
+
+// CatalogPage describes one contiguous group in a combined search. An
+// unavailable catalog is distinct from a successful search with no matches.
+type CatalogPage struct {
+	Type        ContentType `json:"type"`
+	Count       int         `json:"count"`
+	TotalPages  int         `json:"total_pages"`
+	Unavailable bool        `json:"unavailable,omitempty"`
+}
+
+// SearchEntry is a read-only website record, never a download reference.
+type SearchEntry struct {
+	Name        string `json:"name"`
+	Description string `json:"description,omitempty"`
+	Author      string `json:"author,omitempty"`
+	ISBN        string `json:"isbn,omitempty"`
+	Count       string `json:"count,omitempty"`
+	Category    string `json:"category,omitempty"`
 }
 
 type DownloadLimit struct {
@@ -123,6 +149,10 @@ type BooklistResult struct {
 
 type SearchOptions struct {
 	ContentType ContentType
+	Scope       SearchScope
+	Category    string
+	Phrase      bool
+	Strict      bool
 	Exact       bool
 	FromYear    int
 	ToYear      int

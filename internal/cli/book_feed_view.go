@@ -146,6 +146,9 @@ func (m searchSelectModel) feedViewWith(column, empty, status, navigation string
 		}
 		card := selectedBookCardWithCover(book, width, height, m.details.coverView(m.selectedBookRef(), book.Cover))
 		help := "Enter download · s Send to Kindle · Esc back"
+		if bookCommandID(book) == "" {
+			help = "Enter find in catalog · Esc back"
+		}
 		if wrapDOI {
 			rows, visible := doiRows(doi, width, height)
 			start := min(m.details.doiOffset, max(0, len(rows)-visible))
@@ -192,7 +195,15 @@ func (m searchSelectModel) feedViewWith(column, empty, status, navigation string
 	lines = append(lines, muted.Render(row("#", "Title", column)))
 	for i := start; i < end; i++ {
 		book := m.books[i]
-		s := row(fmt.Sprint(i+1), book.Name, strings.Join(book.Authors, ", "))
+		title := book.Name
+		if len(m.catalogs) > 0 {
+			label := "Book"
+			if book.ContentType == zlib.ContentArticle {
+				label = "Article"
+			}
+			title = "[" + label + "] " + title
+		}
+		s := row(fmt.Sprint(i+1), title, strings.Join(book.Authors, ", "))
 		if i == cursor {
 			s = styledListRow(s[2:], true, width, currentTheme)
 		} else {
@@ -263,6 +274,13 @@ func (m searchSelectModel) feedViewWith(column, empty, status, navigation string
 			}
 			help += "q"
 		}
+	}
+	if m.opts != nil && m.opts.Scope != "" && bookCommandID(book) == "" {
+		refine := "/"
+		if m.inShell {
+			refine = "Ctrl+F"
+		}
+		help = ansi.Truncate("Enter find in catalog · "+refine+" search · ←/→ page · "+m.exitHint(), width, "…")
 	}
 	if m.state == searchStateFilter {
 		help = "enter search · esc cancel"

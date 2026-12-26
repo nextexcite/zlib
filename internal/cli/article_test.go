@@ -43,13 +43,13 @@ func TestArticleFlags(t *testing.T) {
 
 func TestArticleFormCatalogRoundTrip(t *testing.T) {
 	m := newSearchFilterForm("topic", &zlib.SearchOptions{Extensions: []zlib.Extension{zlib.ExtEPUB}, Languages: []zlib.Language{zlib.LangEnglish}, FromYear: 2000, Exact: true, Order: zlib.OrderDate})
-	if !m.editing || m.cursor != fieldQuery || m.articles {
+	if !m.editing || m.cursor != fieldQuery || m.articles() {
 		t.Fatal("initial focus")
 	}
 	m = searchFormStep(m, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	m = searchFormStep(m, tea.KeyPressMsg{Code: tea.KeyRight})
-	if !m.articles || len(m.extensions) != 0 || m.query != "topic" {
-		t.Fatalf("switch: %v %v", m.articles, m.extensions)
+	if !m.articles() || len(m.extensions) != 0 || m.query != "topic" {
+		t.Fatalf("switch: %v %v", m.articles(), m.extensions)
 	}
 	m = searchFormStep(m, tea.KeyPressMsg{Code: tea.KeyTab})
 	if m.input.Placeholder != "Title, author, or DOI" {
@@ -83,9 +83,9 @@ func TestArticleFormCatalogRoundTrip(t *testing.T) {
 	}
 	list = step(list, key("/"))
 	list = step(list, tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
-	list = step(list, tea.KeyPressMsg{Code: tea.KeySpace})
+	list = step(list, tea.KeyPressMsg{Code: tea.KeyLeft})
 	list = step(list, tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl})
-	if list.articles() || list.page != 1 {
+	if list.opts.ContentType != "" || !slices.Equal(list.opts.Extensions, []zlib.Extension{zlib.ExtEPUB}) || list.page != 1 {
 		t.Fatal("did not submit books from page 1")
 	}
 	if !slices.Equal(list.otherFormats, []zlib.Extension{zlib.ExtPDF}) {
@@ -244,7 +244,7 @@ func TestQueryCopyFeedback(t *testing.T) {
 
 func TestNewSearchStartsOnBooks(t *testing.T) {
 	initial := newSearchFilterForm("", nil)
-	if initial.cursor != fieldCatalog || initial.articles || initial.editing || initial.input.Focused() || initial.Init() != nil {
+	if initial.cursor != fieldCatalog || initial.articles() || initial.editing || initial.input.Focused() || initial.Init() != nil {
 		t.Fatal("expected Type focused on Books with Query inactive")
 	}
 	if view := ansi.Strip(initial.View().Content); !strings.Contains(view, "> Type") || strings.Contains(view, "Editing") {
@@ -258,29 +258,29 @@ func TestNewSearchStartsOnBooks(t *testing.T) {
 	} {
 		form := searchFormStep(initial, tc.k)
 		form = searchFormStep(form, tea.KeyPressMsg{Code: 'x', Text: "x"})
-		if form.articles != tc.articles || form.cursor != fieldQuery || form.input.Value() != "x" {
-			t.Fatalf("%s: articles=%v input=%q", tc.k.String(), form.articles, form.input.Value())
+		if form.articles() != tc.articles || form.cursor != fieldQuery || form.input.Value() != "x" {
+			t.Fatalf("%s: articles=%v input=%q", tc.k.String(), form.articles(), form.input.Value())
 		}
 	}
 	for _, msg := range []tea.Msg{tea.KeyPressMsg{Code: 'x', Text: "x"}, tea.PasteMsg{Content: "x"}} {
 		form := searchFormStep(initial, msg)
-		if form.articles || !form.editing || form.input.Value() != "x" {
+		if form.articles() || !form.editing || form.input.Value() != "x" {
 			t.Fatal("lost first input on Books")
 		}
 	}
 	preset := newSearchFilterForm("", &zlib.SearchOptions{ContentType: zlib.ContentArticle})
-	if !preset.articles || !preset.editing || preset.cursor != fieldQuery {
+	if !preset.articles() || !preset.editing || preset.cursor != fieldQuery {
 		t.Fatal("explicit article search lost query focus")
 	}
 }
 
 func TestSearchCatalogNavigationAndTabCycle(t *testing.T) {
 	m := newSearchFilterForm("", nil)
-	for _, k := range []rune{tea.KeyRight, tea.KeyLeft, tea.KeyRight, tea.KeySpace, tea.KeySpace} {
-		want := !m.articles
+	for i, k := range []rune{tea.KeyRight, tea.KeyLeft, tea.KeyRight, tea.KeySpace, tea.KeySpace, tea.KeySpace} {
+		want := []zlib.ContentType{zlib.ContentArticle, "", zlib.ContentArticle, zlib.ContentBoth, "", zlib.ContentArticle}[i]
 		m = searchFormStep(m, tea.KeyPressMsg{Code: k})
-		if m.cursor != fieldCatalog || m.editing || m.articles != want || m.input.Focused() {
-			t.Fatalf("key %v changed focus to %d, articles=%v", k, m.cursor, m.articles)
+		if m.cursor != fieldCatalog || m.editing || m.catalog != want || m.input.Focused() {
+			t.Fatalf("key %v changed focus to %d, articles=%v", k, m.cursor, m.articles())
 		}
 	}
 	fields := []int{fieldCatalog, fieldQuery, fieldFromYear, fieldToYear, fieldLanguages, fieldFormats, fieldExact, fieldSort, fieldSubmit}
@@ -293,7 +293,7 @@ func TestSearchCatalogNavigationAndTabCycle(t *testing.T) {
 			m = searchFormStep(m, tab)
 			want := fields[(len(fields)+direction*i)%len(fields)]
 			editing := want == fieldQuery || want == fieldFromYear || want == fieldToYear
-			if m.cursor != want || m.editing != editing || m.input.Focused() != editing || !m.articles {
+			if m.cursor != want || m.editing != editing || m.input.Focused() != editing || !m.articles() {
 				t.Fatalf("%s step %d: focus=%d want=%d editing=%v", tab.String(), i, m.cursor, want, m.editing)
 			}
 			if want == fieldQuery && direction == 1 {
@@ -321,7 +321,7 @@ func TestSearchLoginRestoresArticleDraft(t *testing.T) {
 	shell.kind = "login-wait"
 	shell, _ = shellStep(shell, shellEvent{generation: shell.generation, msg: shellText{text: "Logged in"}})
 	draft, ok := shell.page.(searchFilterForm)
-	if !ok || draft.accepted || !draft.articles || draft.input.Value() != "topic" || !draft.editing || draft.yearFrom != "2000" || !slices.Equal(draft.extensions, f.extensions) || !slices.Equal(draft.otherFormats, f.otherFormats) {
+	if !ok || draft.accepted || !draft.articles() || draft.input.Value() != "topic" || !draft.editing || draft.yearFrom != "2000" || !slices.Equal(draft.extensions, f.extensions) || !slices.Equal(draft.otherFormats, f.otherFormats) {
 		t.Fatal("login lost the article draft or submitted it without confirmation")
 	}
 }

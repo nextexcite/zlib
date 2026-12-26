@@ -238,3 +238,220 @@ test("saving defaults and toggling the theme wait for each other without losing 
     defaults.release();
   }
 });
+
+test("field-only dual search groups catalogs, signals partial results and preserves a sparse page", async ({
+  page,
+  signedIn: base,
+}) => {
+  await catalog(page);
+  const calls: URLSearchParams[] = [];
+  await page.route("**/api/v1/books/search?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    calls.push(params);
+    const second = params.get("page") === "2";
+    return route.fulfill({
+      json: {
+        books: second
+          ? []
+          : [
+              { id: "1:fixture", name: "Sky Atlas", content_type: "book" },
+              {
+                id: "2:fixture",
+                name: "Sky Survey",
+                content_type: "article",
+                doi: "10.1234/example",
+                match: "possible_partial",
+              },
+            ],
+        catalogs: [
+          { type: "book", count: second ? 0 : 1, total_pages: 3 },
+          {
+            type: "article",
+            count: second ? 0 : 1,
+            total_pages: 1,
+            unavailable: second,
+          },
+        ],
+        page: second ? 2 : 1,
+        total_pages: 3,
+        filtered: second ? 2 : 0,
+      },
+    });
+  });
+  await page.goto(base + "/search?advanced=1");
+  await page
+    .getByRole("combobox", { name: "Search in", exact: true })
+    .selectOption("both");
+  await page.getByLabel("Title", { exact: true }).fill("Sky");
+  await page.getByLabel("Author", { exact: true }).fill("Writer");
+  await page.getByLabel("Publisher", { exact: true }).fill("Example");
+  await page.getByLabel("Exclude words or formats").fill("draft epub");
+  await page.getByLabel("More languages").selectOption("traditional chinese");
+  await page.getByRole("button", { name: "CBZ", exact: true }).click();
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await expect(
+    page.getByRole("region", { name: "Books", exact: true }),
+  ).toContainText("Sky Atlas");
+  const articles = page.getByRole("region", { name: "Articles", exact: true });
+  await expect(articles).toContainText("10.1234/example");
+  await expect(articles).toContainText("Possible partial match");
+  expect(calls).toHaveLength(1);
+  expect(Object.fromEntries(calls[0])).toMatchObject({
+    q: "",
+    type: "both",
+    title: "Sky",
+    author: "Writer",
+    publisher: "Example",
+    exclude: "draft epub",
+    language: "traditional chinese",
+    format: "cbz",
+  });
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect(articles.getByRole("alert")).toBeVisible();
+  await expect(page.getByText(/2 hidden by strict checks/)).toBeVisible();
+  expect(calls.at(-1)?.get("title")).toBe("Sky");
+  await page.goBack();
+  await expect(articles).toContainText("Sky Survey");
+});
+
+test("phrase validation and category selection never fall back to a generic search", async ({
+  page,
+  signedIn: base,
+}) => {
+  await catalog(page);
+  const calls: URLSearchParams[] = [];
+  await page.route("**/api/v1/books/search?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    calls.push(params);
+    return route.fulfill({
+      json: {
+        books:
+          params.get("scope") === "categories"
+            ? []
+            : [
+                {
+                  id: "",
+                  name: "Read-only edition",
+                  authors: ["Writer"],
+                  match: "partial",
+                },
+              ],
+        entries:
+          params.get("scope") === "categories"
+            ? [{ name: "Arts", category: "42" }]
+            : [],
+        page: 1,
+        total_pages: 1,
+      },
+    });
+  });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto(base + "/search");
+  const scope = page.getByRole("combobox", { name: "Search in", exact: true });
+  const query = page.getByLabel("Search query");
+  const submit = page.getByRole("button", { name: "Search", exact: true });
+  await scope.selectOption("fulltext");
+  await page.getByLabel(/Match a phrase/).check();
+  await query.fill("blue");
+  await submit.click();
+  await expect(page.getByRole("alert")).toContainText("two words");
+  expect(calls).toHaveLength(0);
+  await query.fill("blue sky");
+  await submit.click();
+  const byTitle = page.getByRole("link", { name: "Find by title" });
+  await expect(byTitle).toBeVisible();
+  await expect(byTitle).toHaveAttribute(
+    "href",
+    "/search?custom=1&title=Read-only%20edition",
+  );
+  await expect(page.getByText("Partial match", { exact: true })).toBeVisible();
+  expect(Object.fromEntries(calls[0])).toMatchObject({
+    q: "blue sky",
+    scope: "fulltext",
+    phrase: "true",
+    count: "50",
+  });
+  await scope.selectOption("categories");
+  await submit.click();
+  await page.getByRole("button", { name: "Arts · 42" }).click();
+  await expect(page.getByLabel("Category ID")).toHaveValue("42");
+  await expect(query).toBeFocused();
+  await query.fill("blue");
+  await submit.click();
+  await expect.poll(() => calls.at(-1)?.get("category")).toBe("42");
+  expect(calls.at(-1)?.get("scope")).toBe("category");
+  expect(calls.at(-1)?.has("phrase")).toBe(false);
+  await expect
+    .poll(() => page.evaluate(() => document.documentElement.scrollWidth))
+    .toBeLessThanOrEqual(320);
+});
+
+test("website catalog preserves exclusions and offers a DOI lookup for a read-only paper", async ({
+  page,
+  signedIn: base,
+}) => {
+  const apiCalls = await catalog(page);
+  const calls: URLSearchParams[] = [];
+  await page.route("**/api/v1/books/search?*", (route) => {
+    const params = new URL(route.request().url()).searchParams;
+    if (params.get("scope") !== "website") return route.fallback();
+    calls.push(params);
+    return route.fulfill({
+      json: {
+        books: [
+          {
+            id: "",
+            name: "Sky report",
+            content_type: "article",
+            doi: "10.1234/sky+1",
+          },
+        ],
+        page: 1,
+        total_pages: 1,
+      },
+    });
+  });
+  await page.goto(
+    base +
+      "/search?custom=1&exclude=draft&exclude=notes&title=Sky&scope=website",
+  );
+  const website = page.getByLabel("Use website search");
+  await expect(website).toBeChecked();
+  await page
+    .getByRole("combobox", { name: "Search in", exact: true })
+    .selectOption("article");
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect.poll(() => calls.at(-1)?.get("type")).toBe("article");
+  expect(Object.fromEntries(calls.at(-1)!)).toMatchObject({
+    title: "Sky",
+    exclude: "draft notes",
+    scope: "website",
+    count: "50",
+  });
+  await page.getByRole("link", { name: "Find by DOI" }).click();
+  await expect.poll(() => apiCalls.at(-1)?.q).toBe("10.1234/sky+1");
+  expect(apiCalls.at(-1)?.type).toBe("article");
+  await expect(website).not.toBeChecked();
+});
+
+test("article search, explicit format choices and strict metadata survive navigation", async ({
+  page,
+  signedIn: base,
+}) => {
+  const calls = await catalog(page);
+  await page.goto(base + "/search?type=article&q=Sky&advanced=1");
+  await expect(page.getByRole("article", { name: "Sky Atlas" })).toBeVisible();
+  expect(calls[0]).toMatchObject({ type: "article", format: "" });
+  await page.getByLabel(/Keep only matches/).check();
+  await page.getByRole("button", { name: "PDF", exact: true }).click();
+  await page.getByRole("button", { name: "Apply filters" }).click();
+  await expect.poll(() => calls.at(-1)?.strict).toBe("true");
+  expect(calls.at(-1)).toMatchObject({ type: "article", format: "pdf" });
+  await page.getByRole("button", { name: "Next page" }).click();
+  await expect.poll(() => calls.at(-1)?.page).toBe("2");
+  expect(calls.at(-1)).toMatchObject({
+    type: "article",
+    strict: "true",
+    format: "pdf",
+  });
+});

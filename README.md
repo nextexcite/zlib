@@ -184,12 +184,20 @@ Run `zlib search` to open the search form. Pass a query for table output
 or add `--json` to a query for scripts.
 
 Search defaults to books. For articles, use `--type article` with keywords,
-a DOI, or a DOI link. In the terminal, open `/search` and select **Articles**.
+a DOI, or a DOI link. Use `--type both` to query both catalogs. In the terminal,
+press Ctrl+O to choose a scope and Ctrl+T to verify matches against visible
+metadata. In the Web UI, choose **Search in**. Select **Use website search**
+or add `--scope website` to query the website's book and article tabs.
+See [advanced search](docs/usage.md#advanced-search)
+for field syntax, exclusions, full text, categories and read-only collections.
 
 ```sh
 zlib search "dune" --ext epub
 zlib search "dune" --ext epub --json --count 10
 zlib search --type article "10.1021/jp952903y"
+zlib search --type both --title "blue sky" --exclude draft --json
+zlib search --phrase "blue sky"
+zlib search --scope categories "art"
 ```
 
 | Task                             | Command                        |

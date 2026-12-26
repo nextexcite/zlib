@@ -54,7 +54,15 @@ page.
 
 Direct commands such as `zlib search` and `zlib history --json` still work.
 Open `/search` or run `zlib search` to start on Type with Books selected.
-Use ← or → to choose Books or Articles. Space toggles the selection.
+Use ←, → or Space to cycle through Books, Articles and Both.
+Ctrl+O opens the scope picker, including [website searches](usage.md#website-searches).
+Choose Website with books, articles or both to use the website's search form.
+Choose Browse categories and submit an optional name filter. Press Enter
+on a category to search inside it. An edition without a download reference
+opens a title or DOI search on Enter. Booklists, alerts and requests are read-only.
+Ctrl+T toggles strict metadata checks in catalog and category searches.
+Enter field prefixes and exclusions directly in Query, for example
+`title:atlas author:Writer -Editor`.
 Focus stays on Type until you press Tab or Enter to edit Query.
 Tab cycles through the form, returning to Type after Search. Shift+Tab
 cycles in reverse. Typing or pasting on Type starts a query in the selected
@@ -62,7 +70,7 @@ catalog.
 
 Query shows `Editing` when focused. Ctrl+V pastes and Ctrl+Y copies the
 whole query. Each catalog keeps its own formats while you edit or refine
-a search. The query and other filters carry over. Articles start
+a search. The query and other filters carry over. Articles and Both start
 with any format. `/search <query>` always searches books.
 
 Article cards show the DOI when available. Press `i` for the full DOI,
@@ -80,7 +88,8 @@ The status line above the key hints describes the focused field. A validation
 error appears directly below its field, wraps instead of truncating, and clears
 once that field is edited.
 Enter opens a language, format, or sort picker; Space toggles a
-language or format. Esc closes the picker. The borderless Search button uses the
+language or format. Use PgUp/PgDn to move through the language list or
+type a letter to jump to the next matching name. Esc closes the picker. The borderless Search button uses the
 accent background when focused. Tab moves between fields, Enter submits from
 the button, and Ctrl+S submits from any field. Invalid years stay on the form.
 Search loading shows the dot spinner with `Searching…` and the active filters.

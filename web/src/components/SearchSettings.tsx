@@ -152,10 +152,12 @@ function YearSelect({
 }
 
 export function SearchSettings({
+  languages,
   o,
   change,
   yearError,
 }: {
+  languages?: string[];
   o: Options;
   change: (patch: Partial<Options>) => void;
   yearError: string;
@@ -166,7 +168,7 @@ export function SearchSettings({
       <FilterChoices
         title={t("Default languages", "默认语言")}
         all={t("All languages", "所有语言")}
-        choices={SEARCH_LANGUAGES.map(([code]) => code)}
+        choices={languages ?? SEARCH_LANGUAGES.map(([code]) => code)}
         label={(code) => languageLabel(code, t)}
         value={o.Language}
         onChange={(Language) => change({ Language })}

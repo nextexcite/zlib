@@ -254,7 +254,17 @@ func (b opdsBookFields) summary() string {
 func (l opdsLinks) bookEntries(books []zlib.Book, now time.Time) []atomEntry {
 	entries := make([]atomEntry, 0, len(books))
 	for _, b := range books {
-		entries = append(entries, l.bookEntry(bookCommandID(b), b.Name, b.Authors, bookFields(b), now))
+		entry := l.bookEntry(bookCommandID(b), b.Name, b.Authors, bookFields(b), now)
+		if b.ContentType == zlib.ContentArticle {
+			entry.Content.Text = joinStatus("Article", b.DOI, entry.Content.Text)
+			if b.DOI != "" {
+				entry.Identifier = "doi:" + b.DOI
+			}
+		}
+		if b.Match == "possible_partial" || b.Match == "partial" || b.Match == "unverified" {
+			entry.Content.Text = joinStatus(entry.Content.Text, strings.ReplaceAll(b.Match, "_", " "))
+		}
+		entries = append(entries, entry)
 	}
 	return uniqueEntryIDs(entries)
 }

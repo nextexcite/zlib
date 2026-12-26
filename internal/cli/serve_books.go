@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -172,34 +171,38 @@ type webBook struct {
 
 func (b webBook) MarshalJSON() ([]byte, error) {
 	type plain struct {
-		ID          string   `json:"id"`
-		Hash        string   `json:"hash,omitempty"`
-		ISBN        string   `json:"isbn,omitempty"`
-		ISBN10      string   `json:"isbn_10,omitempty"`
-		ISBN13      string   `json:"isbn_13,omitempty"`
-		URL         string   `json:"url"`
-		Cover       string   `json:"cover,omitempty"`
-		Name        string   `json:"name"`
-		Authors     []string `json:"authors,omitempty"`
-		Publisher   string   `json:"publisher,omitempty"`
-		Year        string   `json:"year,omitempty"`
-		Language    string   `json:"language,omitempty"`
-		Extension   string   `json:"extension,omitempty"`
-		Size        string   `json:"size,omitempty"`
-		Rating      string   `json:"rating,omitempty"`
-		Quality     string   `json:"quality,omitempty"`
-		Description string   `json:"description,omitempty"`
-		Categories  string   `json:"categories,omitempty"`
-		Edition     string   `json:"edition,omitempty"`
-		Pages       string   `json:"pages,omitempty"`
-		DownloadURL string   `json:"download_url,omitempty"`
-		Date        string   `json:"date,omitempty"`
+		ContentType zlib.ContentType `json:"content_type,omitempty"`
+		DOI         string           `json:"doi,omitempty"`
+		Match       string           `json:"match,omitempty"`
+		ID          string           `json:"id"`
+		Hash        string           `json:"hash,omitempty"`
+		ISBN        string           `json:"isbn,omitempty"`
+		ISBN10      string           `json:"isbn_10,omitempty"`
+		ISBN13      string           `json:"isbn_13,omitempty"`
+		URL         string           `json:"url"`
+		Cover       string           `json:"cover,omitempty"`
+		Name        string           `json:"name"`
+		Authors     []string         `json:"authors,omitempty"`
+		Publisher   string           `json:"publisher,omitempty"`
+		Year        string           `json:"year,omitempty"`
+		Language    string           `json:"language,omitempty"`
+		Extension   string           `json:"extension,omitempty"`
+		Size        string           `json:"size,omitempty"`
+		Rating      string           `json:"rating,omitempty"`
+		Quality     string           `json:"quality,omitempty"`
+		Description string           `json:"description,omitempty"`
+		Categories  string           `json:"categories,omitempty"`
+		Edition     string           `json:"edition,omitempty"`
+		Pages       string           `json:"pages,omitempty"`
+		DownloadURL string           `json:"download_url,omitempty"`
+		Date        string           `json:"date,omitempty"`
 	}
 	v := b.Book
 	v.ID = service.Ref(v)
 	v.URL = ""
 	v.DownloadURL = ""
 	return json.Marshal(plain{
+		ContentType: v.ContentType, DOI: v.DOI, Match: v.Match,
 		ID:          v.ID,
 		Hash:        v.Hash,
 		ISBN:        v.ISBN,
@@ -226,10 +229,14 @@ func (b webBook) MarshalJSON() ([]byte, error) {
 }
 
 type webFeed struct {
-	Partial    bool      `json:"partial,omitempty"`
-	Books      []webBook `json:"books"`
-	Page       int       `json:"page"`
-	TotalPages int       `json:"total_pages"`
+	Catalogs   []zlib.CatalogPage `json:"catalogs,omitempty"`
+	Entries    []zlib.SearchEntry `json:"entries,omitempty"`
+	Filtered   int                `json:"filtered,omitempty"`
+	Omitted    int                `json:"omitted,omitempty"`
+	Partial    bool               `json:"partial,omitempty"`
+	Books      []webBook          `json:"books"`
+	Page       int                `json:"page"`
+	TotalPages int                `json:"total_pages"`
 }
 
 func (a *webApp) books(w http.ResponseWriter, r *http.Request) {
@@ -248,15 +255,12 @@ func (a *webApp) books(w http.ResponseWriter, r *http.Request) {
 	feed := r.PathValue("feed")
 	switch feed {
 	case "search":
-		from, e1 := strconv.Atoi(firstNonEmpty(q.Get("from"), "0"))
-		to, e2 := strconv.Atoi(firstNonEmpty(q.Get("to"), "0"))
-		count, e3 := strconv.Atoi(cmp.Or(q.Get("count"), "24"))
-		opts, e := searchOptions(searchFilterValues{FromYear: from, ToYear: to, Languages: strings.Split(q.Get("language"), ","), Extensions: strings.Split(q.Get("format"), ","), Order: q.Get("order"), Exact: q.Get("exact") == "true"})
-		if e != nil || e1 != nil || e2 != nil || e3 != nil || count < 1 || count > 50 || strings.TrimSpace(q.Get("q")) == "" || page > 10000 {
+		query, opts, count, e := searchFromURL(q, 24)
+		if e != nil || page > 10000 {
 			server.Fail(w, 400, "invalid_input")
 			return
 		}
-		result, err = c.SearchContext(ctx, q.Get("q"), page, count, opts)
+		result, err = c.SearchContext(ctx, query, page, count, opts)
 	case "popular":
 		result.Books, err = c.MostPopularBooksContext(ctx)
 	case "recommended":
@@ -292,7 +296,8 @@ func (a *webApp) books(w http.ResponseWriter, r *http.Request) {
 		}
 		out[i] = webBook{Book: a.publicFeedBook(feed, b), Date: date}
 	}
-	server.JSON(w, webFeed{Partial: partial, Books: out, Page: result.Page, TotalPages: result.TotalPages})
+	server.JSON(w, webFeed{Partial: partial, Books: out, Page: result.Page, TotalPages: result.TotalPages,
+		Catalogs: result.Catalogs, Entries: result.Entries, Filtered: result.Filtered, Omitted: result.Omitted})
 }
 
 func (a *webApp) publicFeedBook(feed string, b zlib.Book) zlib.Book {

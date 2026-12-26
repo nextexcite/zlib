@@ -830,7 +830,7 @@ func (m *shellModel) runSearchForm(form searchFilterForm) tea.Cmd {
 	if errors.Is(err, errNotLoggedIn) {
 		// Replaying "/search <query>" would silently switch articles to books.
 		draft := newSearchFilterForm(form.query, form.searchOptions())
-		draft.otherFormats = form.otherFormats
+		draft.searchFormatMemory = form.searchFormatMemory
 		m.loginSearch = &draft
 		m.pending = ""
 		m.signedIn = false
@@ -894,7 +894,7 @@ func (m *shellModel) completed() tea.Cmd {
 				}
 			}
 			m.download = newDownloadModel(id, "", client)
-			m.download.noEmbed = page.articles()
+			m.download.noEmbed = page.selectedArticle()
 			return m.startSelectedDownload(shortcut)
 		}
 	case historySelectModel:

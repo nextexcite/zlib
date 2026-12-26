@@ -50,6 +50,89 @@ The table shows the DOI below the title when available. JSON keeps the
 Pass the result's `id` to `zlib download`. Article downloads preserve the
 original file without adding metadata.
 
+### Advanced search
+
+Use `--type both` to run two searches. Each gets the same page, count, order
+and filters. The default book formats are skipped for this mode and for
+website searches. The results keep each catalog's ranking, books first.
+
+```sh
+zlib search --type both "ocean currents" --count 10 --json
+zlib search --title "ocean currents" --author "Writer" --publisher "Example Press"
+zlib search "ocean" --exclude "draft notes" --exclude pdf --strict
+zlib search "weather title:storms author:Writer -Editor"
+zlib search "art" --language "traditional chinese" --ext cbz
+```
+
+The field flags generate the [website query syntax](https://z-lib.sk/blog/80).
+Each prefix applies until the next prefix. Put unrestricted terms first.
+Use `-word` for a single exclusion in the current field. The repeatable
+`--exclude` flag places global exclusions before field restrictions and
+prefixes every word and each Han character separately. A query starting with
+a dash belongs after `--` on the command line.
+
+`--exact` asks the server for an exact match. Mirrors can return approximate
+matches, and the mobile API can interpret operators differently. The client
+checks visible metadata locally. A missing field can yield `unverified`, and
+a literal mismatch yields `possible_partial`. The check ignores case and does
+not infer synonyms, word order, or missing fields from book contents.
+`--strict` keeps only locally verified metadata matches and hides website
+results marked partial. It can omit valid results. The `filtered` count is
+for this page. An empty page can still have a next page.
+
+In JSON, `books` holds the rows. For a dual search, `catalogs` lists each
+group's `type`, `count` and `total_pages`. A failed group has
+`unavailable: true`. Retry that catalog alone. The outer `total_pages` is
+the largest page count among successful groups. If both requests fail, the
+command returns an error.
+
+### Website searches
+
+These searches require access to the website on your configured mirror.
+The client uses read-only requests. It never creates alerts, edits lists
+or submits requests. No search consumes a download.
+
+```sh
+zlib search --scope website --type both --title "atlas" --exclude draft --strict
+zlib search --fulltext "ocean currents"
+zlib search --phrase "ocean currents" --exact --from-year 2000
+zlib search --scope categories "art"
+zlib search --category 1 "painting"
+zlib search --scope booklists "painting"
+zlib search --scope requests "painting"
+zlib search --scope my-requests "painting"
+zlib search --scope uploads "painting"
+zlib search --scope alerts "painting"
+```
+
+| Scope | What it searches |
+| --- | --- |
+| `website` | Metadata via the website search form. Supports `--type book`, `article` and `both`. |
+| `fulltext` or `--fulltext` | Words in book contents. `--phrase` selects a phrase of at least two words. `--exact` is independent. |
+| `categories` | Category names. Omit the query to browse all IDs. |
+| `category` or `--category ID` | Books within a category. Choose a numeric ID from `categories`. |
+| `booklists` | Public booklist names and descriptions. |
+| `requests`, `my-requests` | Requests by title, author or ISBN, publicly or among your active requests. |
+| `uploads`, `alerts` | A local, case-insensitive text filter over uploads or saved Z-Alert queries on the requested account page. All terms must occur. |
+
+Website metadata, full text and category searches accept year, format,
+language, exact and order filters. Use `--scope website` if a mirror handles
+field syntax differently through the mobile API. Field and exclusion flags
+apply to both metadata sources and to category searches.
+The other website scopes accept plain text. Except for the locally paged
+category index, a website page follows the mirror's pagination. `--count`
+caps the rows shown from each website page after local filtering. A nonzero
+`omitted` count means there are more matches on that same page. Repeat the
+search with the default count of 50 to see up to 50 rows. Booklists expose
+only whether another page is available, so their page count is a lower bound.
+
+Read-only records appear in `entries`, separate from `books`. A book with an
+opaque website link has no usable `id`. Search for a title, ISBN or DOI in
+the default API catalog to find an edition with a download reference. A website can
+require a separate sign-in or serve sample results even when catalog search
+works. A login page, an inconsistent full-text pager, a challenge or unknown
+markup produces an error. Account pages depend on the mirror's layout.
+
 ## Download a result
 
 Copy the complete reference from a result's ID column or JSON `id` field.

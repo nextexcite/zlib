@@ -90,7 +90,7 @@ zlib profile --json
 zlib doctor --json
 ```
 
-Pass a query to `search --json`. Start searches with `--count 10` to limit the
+Pass a query or field filters to `search --json`. Start catalog searches with `--count 10` to limit the
 response size and use `--page 2` for more results. Recommendations and popular
 books do not have pagination flags.
 
@@ -99,9 +99,14 @@ MCP call is `search_books` with `type` set to `article`. Both default to books.
 Keep the same type when paging. Articles appear in `books` with a separate
 `doi` field when available.
 
-Parse the complete JSON document. The search response has `books`, `page` and
-`total_pages`; each book's `id` is the full reference accepted by `download`.
-Do not truncate raw JSON or parse the display table.
+Use [advanced search](usage.md#advanced-search) for field constraints and
+exclusions. With `--type both`, `catalogs` describes the groups in `books`.
+Retry an unavailable catalog separately. Check `filtered`, `page` and
+`total_pages` before treating an empty page as the end.
+
+Parse the complete JSON document. [Website searches](usage.md#website-searches)
+can return `entries` or editions without an EAPI reference. Only use a full
+`id:hash` in `download`. Do not truncate raw JSON or parse the display table.
 
 If a [search fails after three attempts](troubleshooting.md#search-gateway-errors),
 keep the successful results and retry only the failed query later. An error

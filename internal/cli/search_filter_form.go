@@ -34,11 +34,35 @@ var searchLanguages = []zlib.Language{
 	zlib.LangGerman, zlib.LangSpanish, zlib.LangJapanese, zlib.LangKorean,
 	zlib.LangItalian, zlib.LangPortuguese, zlib.LangArabic, zlib.LangDutch,
 	zlib.LangPolish, zlib.LangTurkish, zlib.LangHindi,
+	// Keep the original shortcuts first, then the remaining website values.
+	"abkhazian", "afar", "afrikaans", "akan", "albanian", "amharic", "aragonese",
+	"armenian", "assamese", "avaric", "avestan", "aymara", "azerbaijani", "bambara",
+	"bashkir", "basque", "belarusian", "bengali", "berber", "bislama", "bosnian",
+	"brazilian", "breton", "bulgarian", "burmese", "catalan", "central_khmer", "chamorro",
+	"chechen", "chichewa", "church_slavic", "chuvash", "cornish", "corsican", "cree",
+	"crimean", "croatian", "czech", "danish", "divehi", "dzongkha", "erzya",
+	"esperanto", "estonian", "ewe", "faroese", "fijian", "finnish", "fulah",
+	"gaelic", "galician", "ganda", "georgian", "greek", "guarani", "gujarati",
+	"haitian", "hausa", "hebrew", "herero", "hiri_motu", "hungarian", "icelandic",
+	"ido", "igbo", "indigenous", "indonesian", "interlingua", "inuktitut", "inupiaq",
+	"irish", "javanese", "kalaallisut", "kannada", "kanuri", "karakalpak", "kashmiri",
+	"kazakh", "kikuyu", "kinyarwanda", "komi", "kongo", "kuanyama", "kurdish",
+	"kyrgyz", "lao", "latin", "latvian", "limburgan", "lingala", "lithuanian",
+	"luba-katanga", "luxembourgish", "macedonian", "malagasy", "malayalam", "malaysian", "maltese",
+	"manx", "maori", "marathi", "marshallese", "moksha", "moldavian", "mongolian",
+	"nauru", "navajo", "ndonga", "nepali", "north_ndebele", "northern_sami", "norwegian",
+	"norwegian_bokmal", "norwegian_nynorsk", "occidental", "occitan", "odia", "ojibwa", "oromo",
+	"ossetian", "pali", "pashto", "persian", "punjabi", "quechua", "romanian",
+	"romansh", "rundi", "samoan", "sango", "sanskrit", "sardinian", "serbian",
+	"shona", "sichuan_yi", "sindhi", "sinhala", "slovak", "slovenian", "somali",
+	"south_ndebele", "southern_sotho", "sundanese", "swedish", "tagalog", "tajik", "tamil",
+	"tatar", "telugu", "thai", "tibetan", "tigrinya", "traditional chinese", "turkmen",
+	"ukrainian", "urdu", "uzbek", "vietnamese", "yiddish",
 }
 
 var searchFormats = []zlib.Extension{
 	zlib.ExtEPUB, zlib.ExtPDF, zlib.ExtAZW, zlib.ExtAZW3, zlib.ExtMOBI,
-	zlib.ExtFB2, zlib.ExtDJVU, zlib.ExtDJV, zlib.ExtRTF, zlib.ExtTXT, zlib.ExtLIT,
+	zlib.ExtFB2, zlib.ExtDJVU, zlib.ExtDJV, zlib.ExtRTF, zlib.ExtTXT, zlib.ExtCBZ, zlib.ExtLIT,
 }
 
 const (
@@ -62,15 +86,19 @@ type searchFilterForm struct {
 	input                                textinput.Model
 	query, yearFrom, yearTo              string
 	languages                            []zlib.Language
-	extensions, otherFormats             []zlib.Extension
-	articles                             bool
-	exact                                bool
-	order                                zlib.OrderOption
-	message                              string
-	messageField                         int // field the validation message belongs to
-	accepted                             bool
-	editing                              bool
-	copyNotice                           string
+	extensions                           []zlib.Extension
+	catalog                              zlib.ContentType
+	scope                                zlib.SearchScope
+	category                             string
+	phrase, strict                       bool
+	searchFormatMemory
+	exact        bool
+	order        zlib.OrderOption
+	message      string
+	messageField int // field the validation message belongs to
+	accepted     bool
+	editing      bool
+	copyNotice   string
 }
 
 func newSearchFilterForm(query string, opts *zlib.SearchOptions) searchFilterForm {
@@ -80,7 +108,10 @@ func newSearchFilterForm(query string, opts *zlib.SearchOptions) searchFilterFor
 	m.input.KeyMap.Paste.SetKeys("ctrl+v", "ctrl+shift+v", "shift+insert")
 	m.input.SetWidth(70)
 	if opts != nil {
-		m.articles = opts.ContentType == zlib.ContentArticle
+		m.catalog, m.scope, m.category, m.phrase, m.strict = opts.ContentType, opts.Scope, opts.Category, opts.Phrase, opts.Strict
+		if m.catalog == zlib.ContentBook {
+			m.catalog = ""
+		}
 		m.exact, m.order = opts.Exact, opts.Order
 		m.languages = slices.Clone(opts.Languages)
 		m.extensions = slices.Clone(opts.Extensions)
@@ -91,7 +122,7 @@ func newSearchFilterForm(query string, opts *zlib.SearchOptions) searchFilterFor
 			m.yearTo = strconv.Itoa(opts.ToYear)
 		}
 	}
-	if query == "" && !m.articles {
+	if query == "" && m.catalog == "" && m.scope == "" {
 		m.cursor = fieldCatalog
 	} else {
 		m.startEdit()
@@ -100,27 +131,35 @@ func newSearchFilterForm(query string, opts *zlib.SearchOptions) searchFilterFor
 }
 
 func (m searchFilterForm) queryHint() string {
-	if m.articles {
+	if m.scope == zlib.ScopeCategories {
+		return "Filter categories or leave blank to browse"
+	}
+	if m.scope == zlib.ScopeFullText {
+		return "Words in the book text"
+	}
+	if m.scope.Records() || m.scope == zlib.ScopeUploads {
+		return "Search " + scopeLabel(m.searchOptions())
+	}
+	if m.catalog == zlib.ContentBoth {
+		return "Title, author, ISBN, or DOI"
+	}
+	if m.articles() {
 		return "Title, author, or DOI"
 	}
 	return "Title, author, or ISBN"
-}
-
-func (m *searchFilterForm) selectCatalog(articles bool) {
-	if m.articles == articles {
-		return
-	}
-	m.articles = articles
-	m.extensions, m.otherFormats = m.otherFormats, m.extensions
-	if m.messageField == fieldQuery {
-		m.message = ""
-	}
 }
 
 func (m searchFilterForm) moveFocus(delta int) (tea.Model, tea.Cmd) {
 	m.finishEdit()
 	m.picker = -1
 	m.cursor = (m.cursor + delta + searchFilterFields) % searchFilterFields
+	if m.recordsOnly() && m.cursor >= fieldFromYear && m.cursor <= fieldSort {
+		if delta > 0 {
+			m.cursor = fieldSubmit
+		} else {
+			m.cursor = fieldQuery
+		}
+	}
 	if m.cursor <= fieldToYear {
 		return m, m.startEdit()
 	}
@@ -179,6 +218,12 @@ func (m *searchFilterForm) finishEdit() {
 
 func (m searchFilterForm) options() (string, []string) {
 	switch m.picker {
+	case fieldCatalog:
+		out := make([]string, len(searchTargets))
+		for i, t := range searchTargets {
+			out[i] = t.label
+		}
+		return "Search in", out
 	case fieldLanguages:
 		out := make([]string, len(searchLanguages))
 		for i, v := range searchLanguages {
@@ -219,6 +264,15 @@ func (m searchFilterForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if k, ok := msg.(tea.KeyPressMsg); ok {
 		m.copyNotice = ""
 		switch k.String() {
+		case "ctrl+o":
+			m.finishEdit()
+			m.cursor, m.picker, m.choice, m.choiceOffset = fieldCatalog, fieldCatalog, m.targetIndex(), 0
+			return m, nil
+		case "ctrl+t":
+			if m.scope.Metadata() {
+				m.strict = !m.strict
+			}
+			return m, nil
 		case "tab":
 			return m.moveFocus(1)
 		case "shift+tab":
@@ -233,8 +287,19 @@ func (m searchFilterForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.choice = (m.choice - 1 + len(options)) % len(options)
 			case "down", "j":
 				m.choice = (m.choice + 1) % len(options)
+			case "pgdown":
+				m.choice = min(len(options)-1, m.choice+max(1, min(9, m.height-10)))
+			case "pgup":
+				m.choice = max(0, m.choice-max(1, min(9, m.height-10)))
+			case "home":
+				m.choice = 0
+			case "end":
+				m.choice = len(options) - 1
 			case "space", "enter":
 				switch m.picker {
+				case fieldCatalog:
+					m.chooseTarget(m.choice)
+					return m.moveFocus(1)
 				case fieldLanguages:
 					value := searchLanguages[m.choice]
 					if i := slices.Index(m.languages, value); i >= 0 {
@@ -252,6 +317,16 @@ func (m searchFilterForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				case fieldSort:
 					m.order = searchSorts[m.choice].value
 					m.picker = -1
+				}
+			default:
+				if m.picker == fieldLanguages && k.Text != "" {
+					for i := 1; i <= len(options); i++ {
+						next := (m.choice + i) % len(options)
+						if strings.HasPrefix(strings.ToLower(options[next]), strings.ToLower(k.Text)) {
+							m.choice = next
+							break
+						}
+					}
 				}
 			}
 			return m, nil
@@ -288,12 +363,16 @@ func (m searchFilterForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		case "left", "right":
 			if m.cursor == fieldCatalog {
-				m.selectCatalog(k.String() == "right")
+				delta := 1
+				if k.String() == "left" {
+					delta = -1
+				}
+				m.cycleCatalog(delta)
 				return m, nil
 			}
 		case "space":
 			if m.cursor == fieldCatalog {
-				m.selectCatalog(!m.articles)
+				m.cycleCatalog(1)
 				return m, nil
 			}
 			if !m.editing && m.cursor == fieldExact {
@@ -334,11 +413,18 @@ func (m searchFilterForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *searchFilterForm) submit() tea.Cmd {
-	if strings.TrimSpace(m.query) == "" {
-		if m.articles {
+	if strings.TrimSpace(m.query) == "" && m.scope != zlib.ScopeCategories {
+		if m.articles() {
 			return m.reject(fieldQuery, "Enter a title, author, or DOI")
 		}
 		return m.reject(fieldQuery, "Enter a title, author, or ISBN")
+	}
+	if err := m.searchOptions().ValidateSearch(m.query); err != nil {
+		return m.reject(fieldQuery, strings.TrimPrefix(err.Error(), "zlibrary: "))
+	}
+	if m.recordsOnly() {
+		m.message, m.accepted = "", true
+		return tea.Quit
 	}
 	from, err := parseSearchYear(m.yearFrom)
 	if err != nil {
@@ -377,11 +463,10 @@ func parseSearchYear(value string) (int, error) {
 func (m searchFilterForm) searchOptions() *zlib.SearchOptions {
 	from, _ := parseSearchYear(m.yearFrom)
 	to, _ := parseSearchYear(m.yearTo)
-	var kind zlib.ContentType
-	if m.articles {
-		kind = zlib.ContentArticle
+	if m.recordsOnly() {
+		return &zlib.SearchOptions{Scope: m.scope}
 	}
-	return &zlib.SearchOptions{ContentType: kind, FromYear: from, ToYear: to, Languages: slices.Clone(m.languages), Extensions: slices.Clone(m.extensions), Exact: m.exact, Order: m.order}
+	return &zlib.SearchOptions{ContentType: m.catalog, Scope: m.scope, Category: m.category, Phrase: m.phrase, Strict: m.strict, FromYear: from, ToYear: to, Languages: slices.Clone(m.languages), Extensions: slices.Clone(m.extensions), Exact: m.exact, Order: m.order}
 }
 
 func (m searchFilterForm) View() tea.View {
@@ -413,13 +498,25 @@ func (m searchFilterForm) View() tea.View {
 	if m.cursor == fieldCatalog {
 		marker = focusLabel.Render("> ")
 	}
-	books, articles := "● Books", "○ Articles"
-	if m.articles {
-		books, articles = "○ Books", "● Articles"
+	var choices, compact []string
+	for _, t := range searchTargets[:3] {
+		on := m.catalog == t.catalog && m.scope == ""
+		dot := "○ "
+		if on {
+			dot = "● "
+		}
+		choices = append(choices, renderActionButton(dot+t.label, on, false))
+		compact = append(compact, dot+t.label)
 	}
-	buttons := renderActionButton(books, !m.articles, false) + " " + renderActionButton(articles, m.articles, false)
+	buttons := strings.Join(choices, " ")
 	if ansi.StringWidth(buttons)+7 > width {
-		buttons = books + "  " + articles
+		buttons = strings.Join(compact, " ")
+	}
+	if m.scope != "" {
+		buttons = scopeLabel(m.searchOptions())
+	}
+	if ansi.StringWidth(buttons)+23 <= width {
+		buttons += muted.Render("  Ctrl+O scopes")
 	}
 	add(fieldCatalog, ansi.Truncate(marker+label.Render("Type")+" "+buttons, width, "…"))
 
@@ -456,43 +553,50 @@ func (m searchFilterForm) View() tea.View {
 	if active > 0 {
 		info = fmt.Sprintf("%d active", active)
 	}
-	body = append(body, "", sectionHeader("Filters", info, width))
+	if m.strict {
+		info = "Strict · " + info
+	}
+	if !m.recordsOnly() {
+		body = append(body, "", sectionHeader("Filters", info, width))
 
-	row := func(field int, name, text string, unset bool) {
-		focused := field == m.cursor
-		name = ansi.Truncate(name, searchLabelWidth-1, "…")
-		pad := strings.Repeat(" ", searchLabelWidth-ansi.StringWidth(name))
-		switch {
-		case focused && m.editing:
-			add(field, "  "+focusLabel.Render(name)+pad+m.input.View())
-		case focused:
-			add(field, styledListRow(name+pad+text, true, width, currentTheme))
-		default:
-			styled := value.Render(text)
-			if unset {
-				styled = muted.Render(text)
+		row := func(field int, name, text string, unset bool) {
+			focused := field == m.cursor
+			name = ansi.Truncate(name, searchLabelWidth-1, "…")
+			pad := strings.Repeat(" ", searchLabelWidth-ansi.StringWidth(name))
+			switch {
+			case focused && m.editing:
+				add(field, "  "+focusLabel.Render(name)+pad+m.input.View())
+			case focused:
+				add(field, styledListRow(name+pad+text, true, width, currentTheme))
+			default:
+				styled := value.Render(text)
+				if unset {
+					styled = muted.Render(text)
+				}
+				add(field, ansi.Truncate("  "+label.Render(name)+pad+styled, width, "…"))
 			}
-			add(field, ansi.Truncate("  "+label.Render(name)+pad+styled, width, "…"))
 		}
+		row(fieldFromYear, "Year from", cmp.Or(m.yearFrom, "Any"), m.yearFrom == "")
+		row(fieldToYear, "Year to", cmp.Or(m.yearTo, "Any"), m.yearTo == "")
+		langs := make([]string, len(m.languages))
+		for i, v := range m.languages {
+			langs[i] = languageLabel(v)
+		}
+		row(fieldLanguages, "Languages", cmp.Or(strings.Join(langs, ", "), "Any"), len(langs) == 0)
+		fmts := make([]string, len(m.extensions))
+		for i, v := range m.extensions {
+			fmts[i] = v.String()
+		}
+		row(fieldFormats, "Formats", cmp.Or(strings.Join(fmts, ", "), "Any"), len(fmts) == 0)
+		exact := "[ ]"
+		if m.exact {
+			exact = "[x]"
+		}
+		row(fieldExact, "Exact match", exact, !m.exact)
+		row(fieldSort, "Sort by", sortLabel(m.order), m.order == "")
+	} else {
+		body = append(body, "", muted.Render(ansi.Truncate("  "+scopeLabel(opts)+" · read only", width, "…")))
 	}
-	row(fieldFromYear, "Year from", cmp.Or(m.yearFrom, "Any"), m.yearFrom == "")
-	row(fieldToYear, "Year to", cmp.Or(m.yearTo, "Any"), m.yearTo == "")
-	langs := make([]string, len(m.languages))
-	for i, v := range m.languages {
-		langs[i] = languageLabel(v)
-	}
-	row(fieldLanguages, "Languages", cmp.Or(strings.Join(langs, ", "), "Any"), len(langs) == 0)
-	fmts := make([]string, len(m.extensions))
-	for i, v := range m.extensions {
-		fmts[i] = v.String()
-	}
-	row(fieldFormats, "Formats", cmp.Or(strings.Join(fmts, ", "), "Any"), len(fmts) == 0)
-	exact := "[ ]"
-	if m.exact {
-		exact = "[x]"
-	}
-	row(fieldExact, "Exact match", exact, !m.exact)
-	row(fieldSort, "Sort by", sortLabel(m.order), m.order == "")
 	body = append(body, "")
 	add(fieldSubmit, renderActionButton("Search", m.cursor == fieldSubmit, false))
 
@@ -505,6 +609,9 @@ func (m searchFilterForm) View() tea.View {
 	help := searchFieldHelp[m.cursor]
 	if m.cursor == fieldQuery {
 		help = "Ctrl+Y copy · Ctrl+V paste · Shift+Tab select type"
+		if m.scope.Metadata() {
+			help = "Ctrl+O scope · Ctrl+T strict · Ctrl+Y copy · Ctrl+V paste · Shift+Tab select type"
+		}
 		if m.copyNotice != "" {
 			help = m.copyNotice + " · " + help
 		}
@@ -529,7 +636,7 @@ var searchFieldHelp = [searchFilterFields]string{
 	"Space toggles · match the query as a phrase",
 	"Enter to choose the result order",
 	"Enter or Ctrl+S runs the search",
-	"←/→ type · Tab next · Shift+Tab back",
+	"←/→ type · Ctrl+O scopes · Ctrl+T strict · Tab next · Shift+Tab back",
 }
 
 // formWidth caps the form so long rows stay readable on wide terminals.
@@ -593,7 +700,8 @@ func languageLabel(language zlib.Language) string {
 	if language == "" {
 		return ""
 	}
-	return strings.ToUpper(string(language[:1])) + string(language[1:])
+	name := []rune(strings.ReplaceAll(string(language), "_", " "))
+	return strings.ToUpper(string(name[0])) + string(name[1:])
 }
 
 func sortLabel(order zlib.OrderOption) string {
@@ -612,6 +720,15 @@ func searchFilterChips(opts *zlib.SearchOptions) []string {
 		return nil
 	}
 	var chips []string
+	if label := scopeLabel(opts); label != "" {
+		chips = append(chips, label)
+	}
+	if opts.ContentType == zlib.ContentBoth {
+		chips = append(chips, "Both")
+	}
+	if opts.Strict {
+		chips = append(chips, "Strict")
+	}
 	switch {
 	case opts.FromYear > 0 && opts.ToYear > 0:
 		chips = append(chips, fmt.Sprintf("%d–%d", opts.FromYear, opts.ToYear))
@@ -650,13 +767,13 @@ func (m searchFilterForm) pickerView() tea.View {
 	rows := make([]string, 0, visible)
 	for i := start; i < min(len(options), start+visible); i++ {
 		mark := "[ ] "
-		if m.picker == fieldLanguages && slices.Contains(m.languages, searchLanguages[i]) || m.picker == fieldFormats && slices.Contains(m.extensions, searchFormats[i]) || m.picker == fieldSort && m.order == searchSorts[i].value {
+		if m.pickerSelected(i) {
 			mark = "[x] "
 		}
 		rows = append(rows, selectionRow(mark+options[i], i == m.choice, m.width))
 	}
 	bindings := []keys.Binding{uiKey("↑/↓", "choose"), uiKey("space", "toggle"), uiKey("enter", "select"), uiKey("esc", "done")}
-	if m.picker == fieldSort {
+	if m.picker == fieldSort || m.picker == fieldCatalog {
 		bindings = []keys.Binding{uiKey("↑/↓", "choose"), uiKey("enter", "select"), uiKey("esc", "back")}
 	}
 	return screenView(m.width, m.height, title, "", strings.Join(rows, "\n"), "", bindings...)
@@ -673,9 +790,7 @@ func (m searchFilterForm) pickerOverlayView(title string, options []string) tea.
 	rows := []string{onSurface.Foreground(currentTheme.Accent).Bold(true).Render(title), ""}
 	for i := start; i < min(len(options), start+visible); i++ {
 		mark := "[ ] "
-		if m.picker == fieldLanguages && slices.Contains(m.languages, searchLanguages[i]) ||
-			m.picker == fieldFormats && slices.Contains(m.extensions, searchFormats[i]) ||
-			m.picker == fieldSort && m.order == searchSorts[i].value {
+		if m.pickerSelected(i) {
 			mark = "[x] "
 		}
 		style := lipgloss.NewStyle().Foreground(currentTheme.Title).Background(currentTheme.Surface).Width(inner)
@@ -690,7 +805,10 @@ func (m searchFilterForm) pickerOverlayView(title string, options []string) tea.
 	// Plain text like the other dialogs' hints: help.ShortHelpView leaves the
 	// space after each key unstyled, which showed as a dark gap on the panel.
 	hints := "↑/↓ choose · space toggle · esc done"
-	if m.picker == fieldSort {
+	if m.picker == fieldLanguages {
+		hints = "↑/↓ choose · letter jump · PgUp/PgDn · space toggle"
+	}
+	if m.picker == fieldSort || m.picker == fieldCatalog {
 		hints = "↑/↓ choose · enter select · esc back"
 	}
 	rows = append(rows, "", onSurface.Foreground(currentTheme.Muted).Render(ansi.Truncate(hints, inner, "…")))

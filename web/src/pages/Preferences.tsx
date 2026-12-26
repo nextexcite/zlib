@@ -1081,6 +1081,7 @@ function Editor({ tab, s }: { tab: string; s: Settings }) {
 
       {tab === "search" && (
         <SearchSettings
+          languages={s.searchLanguages}
           key={revision}
           o={o}
           change={change}

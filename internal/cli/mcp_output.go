@@ -16,6 +16,7 @@ import (
 // mcpBook is the compact book an agent needs to choose and download a result.
 // Covers, page URLs and EAPI download paths are left out to save tokens.
 type mcpBook struct {
+	Match       string           `json:"match,omitempty" jsonschema:"Website full or partial, or a local metadata, possible_partial or unverified indication."`
 	ContentType zlib.ContentType `json:"content_type,omitempty"`
 	DOI         string           `json:"doi,omitempty"`
 	ID          string           `json:"id" jsonschema:"Book or article reference in id:hash format for get_book and download_book."`
@@ -41,9 +42,13 @@ type mcpBookDetails struct {
 }
 
 type mcpBookPage struct {
-	Books      []mcpBook `json:"books" jsonschema:"Books or articles on this page."`
-	Page       int       `json:"page"`
-	TotalPages int       `json:"total_pages"`
+	Catalogs   []zlib.CatalogPage `json:"catalogs,omitempty"`
+	Entries    []zlib.SearchEntry `json:"entries,omitempty"`
+	Filtered   int                `json:"filtered,omitempty"`
+	Omitted    int                `json:"omitted,omitempty"`
+	Books      []mcpBook          `json:"books" jsonschema:"Books or articles on this page."`
+	Page       int                `json:"page"`
+	TotalPages int                `json:"total_pages"`
 }
 
 type mcpHistoryItem struct {
@@ -73,6 +78,7 @@ func compactBook(b zlib.Book) mcpBook {
 		year = ""
 	}
 	return mcpBook{
+		Match:       b.Match,
 		ContentType: b.ContentType,
 		DOI:         b.DOI,
 		ID:          id,
@@ -97,7 +103,10 @@ func compactBooks(books []zlib.Book) []mcpBook {
 }
 
 func compactBookPage(result zlib.SearchResult) mcpBookPage {
-	return mcpBookPage{Books: compactBooks(result.Books), Page: result.Page, TotalPages: result.TotalPages}
+	return mcpBookPage{
+		Books: compactBooks(result.Books), Page: result.Page, TotalPages: result.TotalPages,
+		Catalogs: result.Catalogs, Entries: result.Entries, Filtered: result.Filtered, Omitted: result.Omitted,
+	}
 }
 
 func compactBookDetails(b zlib.Book) mcpBookDetails {
@@ -160,7 +169,8 @@ func argumentConstraints() map[string]string {
 	years := "must be 0 (unset) or a year from 1000 to 9999"
 	return map[string]string{
 		"query":     "must not be empty",
-		"type":      "must be book or article",
+		"type":      "must be book, article or both",
+		"scope":     "must be one of: " + searchScopeHelp,
 		"id":        "must not be empty (expected id:hash)",
 		"file_path": "must not be empty",
 		"page":      "must be 1 or greater",

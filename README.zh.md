@@ -167,12 +167,17 @@ docker compose logs zlib
 
 运行 `zlib search` 打开搜索表单。带查询词时输出表格，加上 `--json` 则输出供脚本使用的 JSON。
 
-默认搜索图书。查论文时加上 `--type article`，输入关键词、DOI 或 DOI 链接。在终端界面中，打开 `/search` 并选择 **Articles**。
+默认查图书。加 `--type article` 可按关键词、DOI 或 DOI 链接查论文，加 `--type both` 可同时查两个库，结果分组展示。终端按 `Ctrl+O` 选择搜索范围，Web 页面使用「搜索范围」。`--title`、`--author`、`--publisher` 分别限定标题、作者和出版社，`--exclude` 可重复使用。`--strict`（终端按 `Ctrl+T`）只保留当前页元数据能核实的结果，可能漏掉元数据不完整的版本。
+
+`--fulltext` 搜索书中正文，`--phrase` 搜索至少两个词的短语。加 `--scope website` 或勾选「使用网站搜索」可直接查询网站的图书和论文标签页。先用 `--scope categories` 查看分类编号，再用 `--category` 在分类内搜索。书单和求书结果只读，个人上传和 Z-Alerts 仅筛选指定账号页。网站功能取决于当前镜像的登录状态和页面结构。详见[高级搜索](docs/usage.md#advanced-search)。
 
 ```sh
 zlib search "dune" --ext epub
 zlib search "dune" --ext epub --json --count 10
 zlib search --type article "10.1021/jp952903y"
+zlib search --type both --title "blue sky" --exclude draft --json
+zlib search --phrase "blue sky"
+zlib search --scope categories "art"
 ```
 
 | 操作                            | 命令                           |

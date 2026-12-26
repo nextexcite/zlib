@@ -19,7 +19,6 @@ import {
   api,
   client,
   handle,
-  isBookFavorited,
   pushRecentSearch,
   clearRecentSearches,
   readRecentSearches,
@@ -44,30 +43,20 @@ import {
   toggleListValue,
   validateYearRange,
 } from "../lib/catalog";
-import { BookCard } from "../components/BookCard";
+import { SearchHits } from "../components/SearchHits";
+import { SearchFields, SearchScope } from "../components/SearchScope";
+import {
+  fieldFilters,
+  filterable,
+  isCatalog,
+  pageSize,
+  searchLabel,
+  searchRequest,
+  targetOf,
+  targetPatch,
+} from "../lib/search";
 import { BookDetailModal } from "../components/BookDetailModal";
 import { Button } from "../components/ui/button";
-
-function pageSize(params: URLSearchParams) {
-  const count = Number(params.get("count"));
-  return PAGE_SIZES.find((size) => size === count) ?? 24;
-}
-
-function searchRequest(params: URLSearchParams) {
-  const request = new URLSearchParams({
-    q: (params.get("q") || "").trim(),
-    count: String(pageSize(params)),
-    format: parseCsvList(params.get("format") || "").join(","),
-    language: parseCsvList(params.get("language") || "").join(","),
-    exact: String(params.get("exact") === "true"),
-    order: params.get("order") || "",
-  });
-  for (const key of ["from", "to"]) {
-    const year = params.get(key);
-    if (year) request.set(key, year);
-  }
-  return request.toString();
-}
 
 export default function SearchPage({ s }: { s: Settings }) {
   const t = useT();
@@ -91,12 +80,21 @@ export default function SearchPage({ s }: { s: Settings }) {
   // Only the applied URL drives results. Opening the panel does not start a new search.
   const applied = searchParams(sp.toString(), s.options);
   const apiParams = searchRequest(applied);
-  const q = (sp.get("q") || "").trim();
+  const target = targetOf(applied);
+  const q =
+    searchLabel(applied) ||
+    (target === "categories" ? t("Categories", "分类") : "");
+  const [searchError, setSearchError] = useState("");
   const page = Math.max(1, Number(sp.get("page") || "1") || 1);
   const [draft, setDraft] = useState<URLSearchParams>();
   const filters = draft ?? applied;
   const pending = draft && searchRequest(draft) !== apiParams;
   const draftQ = filters.get("q") || "";
+  const draftTarget = targetOf(filters);
+  const hasFilters = filterable(draftTarget);
+  const catalogAPI =
+    isCatalog(draftTarget) && filters.get("scope") !== "website";
+  const hasFields = hasFilters && draftTarget !== "fulltext";
   const formats = parseCsvList(filters.get("format") || "");
   const languages = parseCsvList(filters.get("language") || "");
   const order = filters.get("order") || "";
@@ -109,6 +107,7 @@ export default function SearchPage({ s }: { s: Settings }) {
   useEffect(() => {
     setDraft(undefined);
     setYearError("");
+    setSearchError("");
   }, [apiParams]);
 
   useEffect(() => {
@@ -116,10 +115,10 @@ export default function SearchPage({ s }: { s: Settings }) {
   }, [page]);
 
   useEffect(() => {
-    if (q) {
-      setRecent(pushRecentSearch(q));
-    }
-  }, [q]);
+    const term = sp.get("q")?.trim();
+    if (term && isCatalog(target) && sp.get("scope") !== "website")
+      setRecent(pushRecentSearch(term));
+  }, [sp.get("q"), sp.get("scope"), target]);
 
   function goToPage(number: number) {
     const next = new URLSearchParams(applied);
@@ -129,6 +128,17 @@ export default function SearchPage({ s }: { s: Settings }) {
   }
 
   function apply(next: URLSearchParams, expand = false) {
+    if (
+      next.get("phrase") === "true" &&
+      (next.get("q")?.trim().split(/\s+/).length ?? 0) < 2
+    ) {
+      setDraft(next);
+      setSearchError(
+        t("Enter at least two words for a phrase.", "短语至少要输入两个词。"),
+      );
+      return;
+    }
+    setSearchError("");
     const err = validateYearRange(
       next.get("from") || "",
       next.get("to") || "",
@@ -161,14 +171,46 @@ export default function SearchPage({ s }: { s: Settings }) {
       if (!v) next.delete(k);
       else next.set(k, v);
     }
+    setSearchError("");
     if ("from" in patch || "to" in patch) setYearError("");
+    if (
+      patch.scope === "website" &&
+      !sp.has("format") &&
+      formats.join(",") === s.options.Format
+    )
+      next.delete("format");
     if (submit) apply(next);
     else setDraft(next);
   }
 
   function submitQuery(e: FormEvent) {
     e.preventDefault();
-    apply(new URLSearchParams(filters), !draftQ.trim());
+    apply(
+      new URLSearchParams(filters),
+      !searchLabel(filters) && draftTarget !== "categories",
+    );
+  }
+
+  function selectTarget(next: string) {
+    const changes = targetPatch(next);
+    if (filters.get("scope") === "website" && isCatalog(next))
+      changes.scope = "website";
+    // An inherited book format should not limit other catalogs.
+    if (!sp.has("format") && formats.join(",") === s.options.Format)
+      changes.format = null;
+    if (next === "categories") changes.q = null;
+    updateSearch(changes, false);
+  }
+
+  function chooseCategory(category: string) {
+    const next = new URLSearchParams({
+      scope: "category",
+      category,
+      custom: "1",
+    });
+    setDraft(undefined);
+    setSp(next);
+    document.querySelector<HTMLInputElement>('input[name="q"]')?.focus();
   }
 
   function resetAllFilters() {
@@ -180,6 +222,9 @@ export default function SearchPage({ s }: { s: Settings }) {
       from: null,
       to: null,
       count: null,
+      ...Object.fromEntries(fieldFilters.map(([key]) => [key, null])),
+      strict: null,
+      phrase: null,
     });
   }
 
@@ -260,14 +305,38 @@ export default function SearchPage({ s }: { s: Settings }) {
   }, [q, data, page, sp]);
 
   const activeFilterCount =
+    fieldFilters.filter(([key]) => filters.get(key)?.trim()).length +
+    (filters.get("strict") === "true" ? 1 : 0) +
+    (filters.get("phrase") === "true" ? 1 : 0) +
     formats.length +
     languages.length +
     (fromYear || toYear ? 1 : 0) +
     (exact ? 1 : 0) +
     (order ? 1 : 0) +
-    (count !== 24 ? 1 : 0);
+    (catalogAPI && count !== 24 ? 1 : 0);
 
   const chips: Array<{ key: string; label: string; remove: () => void }> = [];
+  for (const [key, en, cn] of fieldFilters) {
+    const value = filters.get(key)?.trim();
+    if (value)
+      chips.push({
+        key,
+        label: t(en, cn) + " · " + value,
+        remove: () => updateSearch({ [key]: null }),
+      });
+  }
+  if (filters.get("strict") === "true")
+    chips.push({
+      key: "strict",
+      label: t("Verified metadata", "核实元数据"),
+      remove: () => updateSearch({ strict: null }),
+    });
+  if (filters.get("phrase") === "true")
+    chips.push({
+      key: "phrase",
+      label: t("Phrase", "短语"),
+      remove: () => updateSearch({ phrase: null }),
+    });
   if (fromYear && toYear) {
     chips.push({
       key: "year",
@@ -322,7 +391,7 @@ export default function SearchPage({ s }: { s: Settings }) {
       remove: () => updateSearch({ order: null }),
     });
   }
-  if (count !== 24) {
+  if (catalogAPI && count !== 24) {
     chips.push({
       key: "count",
       label: t(`${count} per page`, `每页 ${count} 本`),
@@ -348,17 +417,34 @@ export default function SearchPage({ s }: { s: Settings }) {
                     `当前结果为“${q}” · 更改尚未应用 · `,
                   )}
                 {t(
-                  `Page ${page} of ${data.total_pages || 1} · ${data.books.length} ${data.books.length === 1 ? "book" : "books"}`,
-                  `第 ${page} / ${data.total_pages || 1} 页 · 当前 ${data.books.length} 本`,
+                  `Page ${page} of ${data.total_pages || 1} · ${data.entries?.length || data.books.length} results`,
+                  `第 ${page} / ${data.total_pages || 1} 页 · 当前 ${data.entries?.length || data.books.length} 条`,
                 )}
+                {data.filtered
+                  ? t(
+                      ` · ${data.filtered} hidden by strict checks`,
+                      ` · 严格筛选已隐藏 ${data.filtered} 条`,
+                    )
+                  : null}
+                {data.omitted
+                  ? t(
+                      ` · ${data.omitted} more on the website page`,
+                      ` · 网站本页另有 ${data.omitted} 条结果`,
+                    )
+                  : null}
               </div>
             )}
           </div>
         </div>
-        {q && <ViewSwitch />}
+        {q && (filterable(target) || target === "uploads") && <ViewSwitch />}
       </div>
 
       <form className="filter-toolbar search-filters" onSubmit={submitQuery}>
+        <SearchScope
+          filters={filters}
+          select={selectTarget}
+          edit={(patch) => updateSearch(patch, false)}
+        />
         <div className="filter-toolbar-row">
           <div className="filter-search-box">
             <Search size={15} aria-hidden="true" />
@@ -368,10 +454,18 @@ export default function SearchPage({ s }: { s: Settings }) {
               autoComplete="off"
               value={draftQ}
               onChange={(e) => updateSearch({ q: e.target.value }, false)}
-              placeholder={t(
-                "Search title, author, or ISBN…",
-                "搜索书名、作者或 ISBN…",
-              )}
+              placeholder={
+                draftTarget === "article" || draftTarget === "both"
+                  ? t("Keywords or DOI…", "关键词或 DOI…")
+                  : draftTarget === "fulltext"
+                    ? t("Words in the book…", "书中正文…")
+                    : draftTarget !== "book"
+                      ? t("Search…", "搜索…")
+                      : t(
+                          "Search title, author, or ISBN…",
+                          "搜索书名、作者或 ISBN…",
+                        )
+              }
               aria-label={t("Search query", "搜索关键词")}
             />
             {draftQ && (
@@ -386,45 +480,50 @@ export default function SearchPage({ s }: { s: Settings }) {
             )}
           </div>
 
-          <select
-            name="order"
-            aria-label={t("Sort order", "排序方式")}
-            className="sort-order"
-            value={order}
-            onChange={(e) => updateSearch({ order: e.target.value || null })}
-          >
-            {SEARCH_SORTS.map(([val, en, cn]) => (
-              <option key={val} value={val}>
-                {t(en, cn)}
-              </option>
-            ))}
-          </select>
+          {hasFilters && (
+            <select
+              name="order"
+              aria-label={t("Sort order", "排序方式")}
+              className="sort-order"
+              value={order}
+              onChange={(e) => updateSearch({ order: e.target.value || null })}
+            >
+              {SEARCH_SORTS.map(([val, en, cn]) => (
+                <option key={val} value={val}>
+                  {t(en, cn)}
+                </option>
+              ))}
+            </select>
+          )}
 
-          <Button
-            type="button"
-            variant={showFilters ? "subtle" : "outline"}
-            onClick={() => setShowFilters(!showFilters)}
-            aria-expanded={showFilters}
-            aria-label={t("Filters", "筛选器")}
-            aria-description={t(
-              `${activeFilterCount} selected filters`,
-              `已选择 ${activeFilterCount} 项筛选`,
-            )}
-          >
-            <SlidersHorizontal size={15} aria-hidden="true" />
-            {t("Filters", "筛选器")}
-            {activeFilterCount > 0 && (
-              <span className="tabular rounded-full bg-[var(--accent-solid)] px-1.5 py-0.5 text-[11px] font-bold text-white">
-                {activeFilterCount}
-              </span>
-            )}
-          </Button>
+          {hasFilters && (
+            <Button
+              type="button"
+              variant={showFilters ? "subtle" : "outline"}
+              onClick={() => setShowFilters(!showFilters)}
+              aria-expanded={showFilters}
+              aria-label={t("Filters", "筛选器")}
+              aria-description={t(
+                `${activeFilterCount} selected filters`,
+                `已选择 ${activeFilterCount} 项筛选`,
+              )}
+            >
+              <SlidersHorizontal size={15} aria-hidden="true" />
+              {t("Filters", "筛选器")}
+              {activeFilterCount > 0 && (
+                <span className="tabular rounded-full bg-[var(--accent-solid)] px-1.5 py-0.5 text-[11px] font-bold text-white">
+                  {activeFilterCount}
+                </span>
+              )}
+            </Button>
+          )}
 
           <Button type="submit">{t("Search", "搜索")}</Button>
         </div>
 
+        {searchError && <p role="alert">{searchError}</p>}
         {/* Quick Format Bar */}
-        {!showFilters && (
+        {hasFilters && !showFilters && (
           <div
             className="quick-formats"
             role="group"
@@ -463,8 +562,15 @@ export default function SearchPage({ s }: { s: Settings }) {
           </div>
         )}
 
-        {showFilters && (
+        {hasFilters && showFilters && (
           <div className="adv-filters-panel">
+            {hasFields && (
+              <SearchFields
+                filters={filters}
+                edit={(patch) => updateSearch(patch, false)}
+              />
+            )}
+
             <div className="adv-filter-section">
               <div className="adv-filter-label">
                 {t("All formats (multi-select)", "全部格式（可多选）")}
@@ -522,6 +628,37 @@ export default function SearchPage({ s }: { s: Settings }) {
                     {t(en, cn)}
                   </button>
                 ))}
+                {s.searchLanguages && (
+                  <select
+                    className="sort-order max-w-full"
+                    aria-label={t("More languages", "更多语言")}
+                    value=""
+                    onChange={(e) => {
+                      if (e.target.value)
+                        updateSearch({
+                          language:
+                            toggleListValue(languages, e.target.value).join(
+                              ",",
+                            ) || null,
+                        });
+                    }}
+                  >
+                    <option value="">
+                      {t("More languages…", "更多语言…")}
+                    </option>
+                    {s.searchLanguages
+                      .filter(
+                        (code) =>
+                          !SEARCH_LANGUAGES.some(([key]) => code === key),
+                      )
+                      .map((code) => (
+                        <option key={code} value={code}>
+                          {languages.includes(code) ? "✓ " : ""}
+                          {languageLabel(code, t)}
+                        </option>
+                      ))}
+                  </select>
+                )}
               </div>
             </div>
 
@@ -600,19 +737,22 @@ export default function SearchPage({ s }: { s: Settings }) {
                   </label>
 
                   <div className="chip-row">
-                    {PAGE_SIZES.map((sz) => (
-                      <button
-                        key={sz}
-                        type="button"
-                        className="pill-btn tabular"
-                        aria-pressed={count === sz}
-                        onClick={() =>
-                          updateSearch({ count: sz === 24 ? null : String(sz) })
-                        }
-                      >
-                        {sz}
-                      </button>
-                    ))}
+                    {catalogAPI &&
+                      PAGE_SIZES.map((sz) => (
+                        <button
+                          key={sz}
+                          type="button"
+                          className="pill-btn tabular"
+                          aria-pressed={count === sz}
+                          onClick={() =>
+                            updateSearch({
+                              count: sz === 24 ? null : String(sz),
+                            })
+                          }
+                        >
+                          {sz}
+                        </button>
+                      ))}
                   </div>
                 </div>
               </div>
@@ -638,7 +778,7 @@ export default function SearchPage({ s }: { s: Settings }) {
                 variant="ghost"
                 size="sm"
                 onClick={saveDefaults}
-                disabled={writing}
+                disabled={writing || !catalogAPI}
               >
                 <Save size={13} aria-hidden="true" />
                 {t("Save as default", "设为默认筛选")}
@@ -724,10 +864,18 @@ export default function SearchPage({ s }: { s: Settings }) {
         <BooksSkeleton view={view} />
       ) : query.error ? (
         <CollectionError error={query.error} retry={() => query.refetch()} />
-      ) : !data?.books.length ? (
+      ) : data &&
+        !data.books.length &&
+        !data.entries?.length &&
+        !data.catalogs?.length ? (
         <div className="empty">
           <Illustration name="searching" />
-          <p>{t(`No books found for “${q}”.`, `未找到与“${q}”匹配的图书。`)}</p>
+          <p>
+            {t(
+              `No matches on this page for “${q}”.`,
+              `本页没有与“${q}”匹配的结果。`,
+            )}
+          </p>
           {(chips.length > 0 || formats.length > 0) && (
             <Button variant="outline" onClick={resetAllFilters}>
               <RotateCcw size={14} aria-hidden="true" />
@@ -735,79 +883,72 @@ export default function SearchPage({ s }: { s: Settings }) {
             </Button>
           )}
         </div>
-      ) : (
-        <>
-          <div className={"books " + view}>
-            {data.books.map((b, i) => (
-              <BookCard
-                key={b.id + i}
-                book={b}
-                view={view}
-                favorited={isBookFavorited(b.id, favIDs.data, false)}
-                onOpen={setSelected}
+      ) : data ? (
+        <SearchHits
+          data={data}
+          view={view}
+          favorites={favIDs.data}
+          select={setSelected}
+          chooseCategory={chooseCategory}
+        />
+      ) : null}
+      {q && data && (page > 1 || (data.total_pages || 0) > 1) && (
+        <div className="pager">
+          <Button
+            aria-label={t("Previous page", "上一页")}
+            variant="outline"
+            size="sm"
+            disabled={page <= 1}
+            onClick={() => goToPage(page - 1)}
+          >
+            <ChevronLeft size={16} aria-hidden="true" />
+            {t("Previous", "上一页")}
+          </Button>
+
+          <span className="tabular text-sm text-[var(--muted)]">
+            {t(
+              `Page ${page} of ${data.total_pages || page}`,
+              `第 ${page} / ${data.total_pages || page} 页`,
+            )}
+          </span>
+
+          <Button
+            aria-label={t("Next page", "下一页")}
+            variant="outline"
+            size="sm"
+            disabled={page >= (data.total_pages || 1)}
+            onClick={() => goToPage(page + 1)}
+          >
+            {t("Next", "下一页")}
+            <ChevronRight size={16} aria-hidden="true" />
+          </Button>
+
+          {(data.total_pages || 1) > 2 && (
+            <form
+              className="pager-jump"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const n = Math.min(
+                  data.total_pages || 1,
+                  Math.max(1, Number(jumpInput) || 1),
+                );
+                goToPage(n);
+              }}
+            >
+              <input
+                type="number"
+                min={1}
+                max={data.total_pages || 1}
+                value={jumpInput}
+                onChange={(e) => setJumpInput(e.target.value)}
+                aria-label={t("Jump to page", "跳转到页码")}
               />
-            ))}
-          </div>
-
-          {(page > 1 || (data.total_pages || 0) > 1) && (
-            <div className="pager">
-              <Button
-                aria-label={t("Previous page", "上一页")}
-                variant="outline"
-                size="sm"
-                disabled={page <= 1}
-                onClick={() => goToPage(page - 1)}
-              >
-                <ChevronLeft size={16} aria-hidden="true" />
-                {t("Previous", "上一页")}
+              <Button type="submit" variant="ghost" size="xs">
+                {t("Go", "跳转")}
               </Button>
-
-              <span className="tabular text-sm text-[var(--muted)]">
-                {t(
-                  `Page ${page} of ${data.total_pages || page}`,
-                  `第 ${page} / ${data.total_pages || page} 页`,
-                )}
-              </span>
-
-              <Button
-                aria-label={t("Next page", "下一页")}
-                variant="outline"
-                size="sm"
-                disabled={page >= (data.total_pages || 1)}
-                onClick={() => goToPage(page + 1)}
-              >
-                {t("Next", "下一页")}
-                <ChevronRight size={16} aria-hidden="true" />
-              </Button>
-
-              {(data.total_pages || 1) > 2 && (
-                <form
-                  className="pager-jump"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const n = Math.min(
-                      data.total_pages || 1,
-                      Math.max(1, Number(jumpInput) || 1),
-                    );
-                    goToPage(n);
-                  }}
-                >
-                  <input
-                    type="number"
-                    min={1}
-                    max={data.total_pages || 1}
-                    value={jumpInput}
-                    onChange={(e) => setJumpInput(e.target.value)}
-                    aria-label={t("Jump to page", "跳转到页码")}
-                  />
-                  <Button type="submit" variant="ghost" size="xs">
-                    {t("Go", "跳转")}
-                  </Button>
-                </form>
-              )}
-            </div>
+            </form>
           )}
-        </>
+        </div>
       )}
 
       {selected && (

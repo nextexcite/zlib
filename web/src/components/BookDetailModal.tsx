@@ -122,6 +122,7 @@ export function BookDetailModal({
   const facts = [
     [t("Publisher", "出版社"), b.publisher],
     [t("Edition", "版本"), b.edition],
+    ["DOI", b.doi],
     ["ISBN", b.isbn_13 || b.isbn || b.isbn_10],
     [t("Downloaded", "下载日期"), b.date],
     [t("Categories", "分类"), categories.join(" · ")],
@@ -177,7 +178,13 @@ export function BookDetailModal({
                     ? b.authors.map((author) => (
                         <Link
                           key={author}
-                          to={"/search?q=" + encodeURIComponent(author)}
+                          to={
+                            "/search?author=" +
+                            encodeURIComponent(author) +
+                            (b.content_type === "article"
+                              ? "&type=article"
+                              : "")
+                          }
                           onClick={close}
                           title={t(
                             "Find books by this author",
@@ -283,7 +290,11 @@ export function BookDetailModal({
                 {facts.map(([label, value]) => (
                   <div key={label}>
                     <dt>{label}</dt>
-                    <dd translate={label === "ISBN" ? "no" : undefined}>
+                    <dd
+                      translate={
+                        label === "ISBN" || label === "DOI" ? "no" : undefined
+                      }
+                    >
                       {value}
                     </dd>
                   </div>
